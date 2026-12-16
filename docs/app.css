@@ -592,3 +592,63 @@ select.select { background: var(--tile); border: none; border-radius: 999px; pad
 .cc-list > div { display: flex; align-items: center; gap: 8px; }
 .cc-log { background: var(--tile); border-radius: 16px; padding: 12px; font-size: 10.5px; line-height: 1.5; max-height: 220px; overflow: auto; white-space: pre-wrap; color: var(--text-2); margin: 0 0 14px; }
 .relay-steps { margin: 0 4px 14px; padding-left: 20px; color: var(--text-2); line-height: 1.6; font-size: 13.5px; }
+
+/* lyrics under the cover, like Spotify */
+.ly-card { background: color-mix(in srgb, var(--accent) 62%, #000); border-radius: 26px; padding: 14px 16px 8px; margin: 6px 0 14px; color: #fff; }
+.ly-card .label { color: rgba(255,255,255,.75); }
+.ly-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.ly-card-head .icon-btn { color: #fff; background: rgba(0,0,0,.22); width: 36px; height: 36px; }
+.ly-card .np-lyrics { height: 300px; background: none; border-radius: 0; padding: 120px 2px; margin: 0; }
+.ly-card .np-lyrics.plain { padding: 8px 2px; }
+.ly-card .np-lyrics .ly-line { font-size: 22px; color: rgba(0,0,0,.55); }
+.ly-card .np-lyrics .ly-line.past { color: rgba(255,255,255,.55); }
+.ly-card .np-lyrics .ly-line.on { color: #fff; }
+.ly-card .np-lyrics.plain .ly-line { color: #fff; font-size: 17px; }
+.ly-card.empty { background: var(--tile); color: var(--text); padding-bottom: 16px; }
+.ly-card.empty .label { color: var(--text-3); }
+.ly-card.empty p { color: var(--text-2); margin: 6px 2px 12px; }
+.layer.ly-layer { background: color-mix(in srgb, var(--accent) 62%, #000); }
+.ly-layer .layer-head .icon-btn { color: #fff; }
+.lf-head { flex: 1; min-width: 0; text-align: center; display: flex; flex-direction: column; gap: 2px; color: #fff; }
+.lf-head b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lf-head .label { color: rgba(255,255,255,.7); }
+.np-lyrics.full { height: calc(100dvh - 120px); background: none; border-radius: 0; padding: 45dvh 4px; }
+.np-lyrics.full.plain { padding: 10px 4px 40px; }
+.np-lyrics.full .ly-line { font-size: 28px; color: rgba(0,0,0,.5); margin-bottom: 18px; }
+.np-lyrics.full .ly-line.past { color: rgba(255,255,255,.5); }
+.np-lyrics.full .ly-line.on { color: #fff; }
+.np-lyrics.full.plain .ly-line { color: #fff; font-size: 20px; }
+/* equalizer */
+.eq-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 16px; }
+.eq-presets .chip { height: 36px; padding: 0 14px; border-radius: 999px; border: none; background: var(--tile-2); color: var(--text-2); font-size: 13px; }
+.eq-presets .chip.on { background: var(--accent); color: var(--accent-ink); }
+.eq-bands { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 2px; background: var(--tile-2); border-radius: 20px; padding: 14px 4px 10px; }
+.eq-bands.off, .eq-bass.off { opacity: .45; }
+.eq-band { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.eq-band .eq-db { font-family: var(--mono); font-size: 11px; min-height: 14px; }
+.eq-band .label { font-size: 8.5px; letter-spacing: 0; }
+.eq-v { writing-mode: vertical-lr; direction: rtl; width: 26px; height: 170px; accent-color: var(--accent); margin: 0; }
+.eq-bass { display: flex; align-items: center; gap: 12px; margin: 18px 0 14px; }
+.eq-bass .sl b { display: block; }
+.eq-bass input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.eq-bass-n { font-family: var(--dot); font-weight: 900; font-size: 20px; color: var(--accent); min-width: 34px; text-align: right; }
+/* Glyph mode */
+.layer.glyph-layer { background: #000; }
+.glyph-layer .layer-inner { max-width: none; padding: 0; overflow: hidden; height: 100dvh; }
+.gly { position: relative; width: 100%; height: 100dvh; color: #f2f2f2; }
+#gly-cv { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gly-clock { position: absolute; top: calc(var(--sat, 0px) + 22px); right: 22px; font-family: var(--dot); font-weight: 900; font-size: 34px; }
+.gly-info { position: absolute; left: 22px; right: 22px; bottom: calc(var(--sab, 0px) + 170px); }
+.gly[data-style="ring"] .gly-info { text-align: center; }
+.gly-title { font-family: var(--dot); font-weight: 900; font-size: 40px; text-transform: uppercase; line-height: 1.02; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.gly-sub { font-family: var(--mono); font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #8a8a8a; margin-top: 10px; }
+.gly-cover { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); width: 34vw; height: 34vw; border-radius: 50%; overflow: hidden; }
+.gly-cover:empty { display: none; }
+.gly-cover .cover { width: 100%; height: 100%; border-radius: 50%; }
+.gly-bar { position: absolute; left: 16px; right: 16px; bottom: calc(var(--sab, 0px) + 22px); display: flex; flex-direction: column; gap: 14px; align-items: center; transition: opacity .3s; }
+.gly.idle .gly-bar { opacity: 0; pointer-events: none; }
+.gly-styles { display: flex; gap: 6px; }
+.gly-styles button { height: 34px; padding: 0 16px; border-radius: 999px; border: 1px solid #2a2a2a; background: #111; color: #bdbdbd; font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.gly-styles button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.gly-ctl { display: flex; gap: 14px; align-items: center; }
+.gly-ctl .circ-btn { background: #161616; color: #f2f2f2; }

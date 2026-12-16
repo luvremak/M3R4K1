@@ -1,5 +1,5 @@
 /* M3R4K1 phone — offline app shell. Music lives in IndexedDB, not here. */
-const CACHE = 'm3r4k1-v1.8.1';
+const CACHE = 'm3r4k1-v1.9.0';
 const ASSETS = [
   './',
   'app.css',
