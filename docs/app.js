@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>

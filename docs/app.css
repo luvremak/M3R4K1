@@ -559,3 +559,12 @@ select.select { background: var(--tile); border: none; border-radius: 999px; pad
 .c-row .circ-btn:not(.red) { background: var(--tile-2); }
 .qr-tile { background: #fff; border-radius: 26px; padding: 14px; aspect-ratio: 1; display: grid; place-items: center; }
 .qr-tile svg { width: 100%; height: 100%; }
+
+/* grids never grow wider than the screen (long titles used to stretch a column off-screen) */
+.pgrid, .np-widgets, .field-row, .mode-row, .ggrid, .wr-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.st-split { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.theme-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.dot-styles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pgrid { align-items: start; }
+.pcard, .gtile, .mode-tile, .np-widgets > * { min-width: 0; }
+.pcard .p-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
