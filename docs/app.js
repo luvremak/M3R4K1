@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -1498,7 +1498,7 @@ function moreView() {
   return head('Make it yours', 'More') + `
     <button class="big-tile red" data-act="friends"><div class="bt-icon">${ic.send}</div><div><b>Friends &amp; devices</b><span class="label">${p2pReady ? `Your code ${esc(P2P.codeText())} · ${(() => { const n = P2P.contacts().filter((c) => c.online).length; return n ? `${n} online` : plural(P2P.contacts().length, 'contact'); })()}` : 'Send and get music with a code'}</span></div></button>
     <button class="big-tile" data-act="receive"><div class="bt-icon">${ic.receive}</div><div><b>Receive from computer</b><span class="label">Same Wi-Fi · or library file</span></div></button>
-    <button class="big-tile" data-act="add-phone"><div class="bt-icon">${ic.plus}</div><div><b>Add from this phone</b><span class="label">MP3 · WAV · FLAC · M4A · OGG · .lrc lyrics</span></div></button>
+    <button class="big-tile" data-act="add-phone"><div class="bt-icon">${ic.plus}</div><div><b>Add from this phone</b><span class="label">Songs or a whole folder · MP3 · WAV · FLAC · M4A · OGG</span></div></button>
     <button class="big-tile" data-act="stats"><div class="bt-icon">${ic.chart}</div><div><b>Your stats</b><span class="label">${(() => { const [f, t2] = statsRange('month'); const r = statsFor(f, t2); return r.music > 60 ? `${hrs(r.music)} this month` : 'Top songs, artists, hours'; })()}</span></div></button>
     ${install}
     <div class="set-group"><h4>Appearance</h4>
@@ -3492,6 +3492,106 @@ async function uploadAlbumFromPhone(files) {
   albumSheet(null, { draft });
 }
 
+// ---------------------------------------------------------------- folders: add a whole folder (and its subfolders)
+const AUDIO_RE = /\.(mp3|wav|flac|m4a|aac|ogg|oga|opus)$/i;
+const canPickFolder = () => !!window.showDirectoryPicker || 'webkitdirectory' in document.createElement('input');
+async function filesIn(dir, depth = 0, out = []) {
+  for await (const [name, h] of dir.entries()) {
+    if (name.startsWith('.')) continue;
+    if (h.kind === 'file') { if (AUDIO_RE.test(name) || /\.lrc$/i.test(name)) { try { out.push(await h.getFile()); } catch { /* unreadable */ } } }
+    else if (depth < 8) await filesIn(h, depth + 1, out);
+  }
+  return out;
+}
+// opens the folder picker; returns { files, name, handle } or null
+async function pickFolder() {
+  if (window.showDirectoryPicker) {
+    try {
+      const handle = await window.showDirectoryPicker({ id: 'm3r4k1-music', mode: 'read', startIn: 'music' });
+      toast('Reading the folder…', 1500);
+      return { files: await filesIn(handle), name: handle.name, handle };
+    } catch (e) { if (e && e.name === 'AbortError') return null; /* not allowed here: use the classic picker */ }
+  }
+  const files = await pickFile('#file-folder');
+  if (!files) return null;
+  const rel = files[0] && files[0].webkitRelativePath;
+  return { files: files.filter((f) => AUDIO_RE.test(f.name) || /\.lrc$/i.test(f.name) || /^audio\//.test(f.type)), name: rel ? rel.split('/')[0] : 'Folder', handle: null };
+}
+// folders you added are remembered, so you can check them for new songs later
+async function savedFolders() { try { return (await DB.get('kv', 'folders')) || []; } catch { return []; } }
+async function rememberFolder(handle) {
+  if (!handle) return;
+  const list = await savedFolders();
+  for (const f of list) { try { if (await f.handle.isSameEntry(handle)) return; } catch { /* stale */ } }
+  list.push({ id: uid(), name: handle.name, handle, added: Date.now() });
+  try { await DB.put('kv', list, 'folders'); } catch { /* this browser can't keep folder access */ }
+}
+const notYetAdded = (files) => {
+  const have = new Set(S.tracks.map((t) => `${String(t.fileName || '').toLowerCase()}|${t.audioSize}`));
+  const fresh = files.filter((f) => !AUDIO_RE.test(f.name) || !have.has(`${f.name.toLowerCase()}|${f.size}`));
+  return fresh.some((f) => AUDIO_RE.test(f.name)) ? fresh : [];
+};
+async function addFolder({ asAlbum = false } = {}) {
+  const got = await pickFolder();
+  if (!got) return;
+  const audio = got.files.filter((f) => AUDIO_RE.test(f.name) || /^audio\//.test(f.type));
+  if (!audio.length) return toast(`No songs in “${got.name}”`, 3000);
+  if (got.handle) rememberFolder(got.handle);
+  if (asAlbum) return uploadAlbumFromPhone(got.files);
+  const files = notYetAdded(got.files);
+  if (!files.length) return toast(`Everything in “${got.name}” is already on your phone`, 3000);
+  await addFromPhone(files);
+}
+async function checkFolders() {
+  const list = await savedFolders();
+  if (!list.length) return toast('No folders yet. Add one first.');
+  let found = [], denied = 0, gone = 0;
+  for (const f of list) {
+    try {
+      let perm = await f.handle.queryPermission({ mode: 'read' });
+      if (perm !== 'granted') perm = await f.handle.requestPermission({ mode: 'read' });
+      if (perm !== 'granted') { denied++; continue; }
+      found = found.concat(await filesIn(f.handle));
+    } catch { gone++; }
+  }
+  const files = notYetAdded(found);
+  if (!files.length) return toast(denied ? 'Allow access to the folder to check it' : gone ? 'A folder was moved or deleted · nothing new in the rest' : 'No new songs in your folders', 3000);
+  await addFromPhone(files);
+}
+async function foldersSheet() {
+  const list = await savedFolders();
+  const el = openLayer(`<h2 class="sheet-title">Your folders</h2>
+    ${list.length ? `<div class="act-list">${list.map((f) => `<div class="act folder-row"><span>${ic.library}</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</span><button class="icon-btn" data-forget="${f.id}" aria-label="Forget">${ic.x}</button></div>`).join('')}</div>`
+      : '<p class="hint" style="margin:0 4px 14px">Folders you add are remembered here, so you can check them for new songs.</p>'}
+    <div class="foot-btns"><button class="btn" data-x="add">${ic.plus} Add a folder</button>${list.length ? `<button class="btn primary" data-x="check">${ic.search} Check for new</button>` : ''}</div>`);
+  el.addEventListener('click', async (e) => {
+    const fg = e.target.closest('[data-forget]');
+    if (fg) { const left = (await savedFolders()).filter((f) => f.id !== fg.dataset.forget); await DB.put('kv', left, 'folders').catch(() => {}); closeTop(); return setTimeout(foldersSheet, 80); }
+    const x = e.target.closest('[data-x]');
+    if (!x) return;
+    closeTop();
+    if (x.dataset.x === 'add') addFolder(); else checkFolders();
+  });
+}
+async function addMusicSheet() {
+  const folders = (await savedFolders()).length;
+  actionSheet('<span class="label">Add music from this phone</span>', [
+    { label: 'Pick songs', icon: ic.file, act: () => addFromPhone() },
+    ...(canPickFolder() ? [
+      { label: 'Add a whole folder (with its subfolders)', icon: ic.library, act: () => addFolder() },
+      { label: 'Add a folder as an album', icon: ic.album, act: () => addFolder({ asAlbum: true }) },
+      ...(window.showDirectoryPicker ? [{ label: folders ? `Your folders (${folders}) · check for new songs` : 'Your folders', icon: ic.search, act: () => foldersSheet() }] : []),
+    ] : []),
+  ]);
+}
+async function albumUploadSheet() {
+  if (!canPickFolder()) return uploadAlbumFromPhone();
+  actionSheet('<span class="label">Upload an album</span>', [
+    { label: "Pick the album's folder", icon: ic.library, act: () => addFolder({ asAlbum: true }) },
+    { label: 'Pick the songs', icon: ic.file, act: () => uploadAlbumFromPhone() },
+  ]);
+}
+
 // ---------------------------------------------------------------- drag to reorder (queue, playlists)
 function startDrag(e, handle) {
   const row = handle.closest('.row');
@@ -3667,12 +3767,12 @@ $('#main').addEventListener('click', async (e) => {
     case 'more': return info && trackMenu(info.t, info.ctx, info.idx);
     case 'receive': return openReceive();
     case 'friends': return friendsSheet();
-    case 'add-phone': return addFromPhone();
+    case 'add-phone': return addMusicSheet();
     case 'play-visible': return playList(visibleTracks().map((t) => t.id));
     case 'shuffle-visible': return playList(visibleTracks().map((t) => t.id), 0, true);
     case 'queue-visible': return addToQueue(visibleTracks().map((t) => t.id));
     case 'new-playlist': return playlistSheet(null);
-    case 'album-upload': return uploadAlbumFromPhone();
+    case 'album-upload': return albumUploadSheet();
     case 'album-group': return groupSongsIntoAlbums();
     case 'select': return enterSelect();
     case 'sound-add': return addFromPhone(null, { asSound: true });
