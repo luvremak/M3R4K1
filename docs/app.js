@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8.0';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -2466,6 +2466,117 @@ function npClick(e) {
   }
 }
 
+// ---------------------------------------------------------------- pick exactly what to get or send (albums, playlists, songs, sounds)
+// idx: { tracks, playlists, albums, files? }, have(id) → already in this library, sizeOf(id) → bytes
+// returns a controller; onDone(selection) gets { trackIds, playlistIds, albumIds }
+function musicPicker(host, idx, { mode = 'get', have = () => false, sizeOf = () => 0, onDone, onCount } = {}) {
+  const tracks = idx.tracks || [];
+  const byIdP = new Map(tracks.map((t) => [t.id, t]));
+  const isSnd = (t) => t && t.kind === 'sound';
+  const pick = new Set(), pickPl = new Set(), pickAl = new Set();
+  const open = { songs: false, sounds: false };
+  let q = '';
+  const LIMIT = 150;
+  const avail = (id) => byIdP.has(id) && !(mode === 'get' && have(id));
+  const songIds = (items) => (items || []).filter((id) => typeof id === 'string' && id[0] !== '§' && byIdP.has(id));
+  const fmtSize = (n) => (n ? fmtBytes(n) : '');
+  const total = () => { let b = 0, n = 0; for (const id of pick) if (avail(id)) { n++; b += sizeOf(id); } return { n, b }; };
+  const match = (...xs) => !q || xs.some((x) => String(x || '').toLowerCase().includes(q));
+  const groupState = (ids) => { const a = ids.filter(avail); if (!a.length) return 'none'; const k = a.filter((id) => pick.has(id)).length; return k === 0 ? 'off' : k === a.length ? 'on' : 'some'; };
+  const box = (st) => `<span class="pk-box ${st}">${st === 'on' ? '✓' : st === 'some' ? '–' : ''}</span>`;
+  function groupRow(kind, o, name, sub, ids) {
+    const fresh = ids.filter(avail);
+    const st = kind === 'pl' ? (pickPl.has(o.id) ? 'on' : groupState(ids)) : kind === 'al' ? (pickAl.has(o.id) ? 'on' : groupState(ids)) : groupState(ids);
+    const note = mode === 'get' ? (fresh.length ? `${plural(fresh.length, ids.length === fresh.length ? 'song' : 'new song')} · ${fmtSize(fresh.reduce((s, id) => s + sizeOf(id), 0))}` : 'you have all of it')
+      : `${plural(ids.length, 'song')} · ${fmtSize(ids.reduce((s, id) => s + sizeOf(id), 0))}`;
+    return `<div class="pk-row ${fresh.length || kind !== 'al' ? '' : 'dim'}" data-pk="${kind}" data-id="${esc(o.id)}">${box(st)}<span class="pk-name">${esc(name)}${sub ? `<i>${esc(sub)}</i>` : ''}</span><span class="pk-sub">${note}</span></div>`;
+  }
+  function songRow(t) {
+    const had = mode === 'get' && have(t.id);
+    return `<div class="pk-row ${had ? 'dim' : ''}" data-pk="t" data-id="${esc(t.id)}">${box(had ? 'none' : pick.has(t.id) ? 'on' : 'off')}<span class="pk-name">${esc(t.title || 'Untitled')}<i>${esc(t.artist || '')}</i></span><span class="pk-sub">${had ? 'have it' : fmtSize(sizeOf(t.id))}</span></div>`;
+  }
+  function render() {
+    const scroll = host.scrollTop;
+    const music = tracks.filter((t) => !isSnd(t) && match(t.title, t.artist, t.album));
+    const sounds = tracks.filter((t) => isSnd(t) && match(t.title, t.artist, t.genre));
+    const als = (idx.albums || []).filter((a) => match(a.title, a.artist));
+    const pls = (idx.playlists || []).filter((p) => match(p.name));
+    const allIds = tracks.map((t) => t.id);
+    const musicIds = tracks.filter((t) => !isSnd(t)).map((t) => t.id), soundIds = tracks.filter(isSnd).map((t) => t.id);
+    const sec = (title, n, body) => n ? `<div class="pk-sec"><span class="label">${title}</span><span class="label">${n}</span></div>${body}` : '';
+    const list = (key, arr) => {
+      const shown = open[key] || q ? arr : arr.slice(0, LIMIT);
+      return shown.map(songRow).join('') + (shown.length < arr.length ? `<button class="link-btn" data-pkmore="${key}">Show all ${arr.length}</button>` : '');
+    };
+    host.innerHTML = `<input class="pk-search" type="search" placeholder="Search songs, artists, albums…" value="${esc(q)}" />
+      ${q ? '' : `<div class="pk-quick">${groupRow('all', { id: 'all' }, mode === 'get' ? 'Everything new' : 'Everything', '', allIds)}
+        ${soundIds.length && musicIds.length ? groupRow('allmusic', { id: 'm' }, 'All music', '', musicIds) + groupRow('allsounds', { id: 's' }, 'All sounds', '', soundIds) : ''}</div>`}
+      ${sec('Albums', als.length, als.map((a) => groupRow('al', a, a.title, a.artist, songIds(a.items))).join(''))}
+      ${sec('Playlists', pls.length, pls.map((p) => groupRow('pl', p, p.name, '', songIds(p.items))).join(''))}
+      ${sec('Songs', music.length, list('songs', music))}
+      ${sec('Sounds', sounds.length, list('sounds', sounds))}
+      ${!music.length && !sounds.length && !als.length && !pls.length ? '<p class="hint" style="text-align:center;margin:24px 0">Nothing matches</p>' : ''}`;
+    host.scrollTop = scroll;
+    const inp = host.querySelector('.pk-search');
+    inp.addEventListener('input', () => { q = inp.value.trim().toLowerCase(); const pos = inp.selectionStart; render(); const i2 = host.querySelector('.pk-search'); i2.focus(); try { i2.setSelectionRange(pos, pos); } catch { /* type=search */ } });
+    count();
+  }
+  function count() { const t = total(); if (onCount) onCount(t.n, t.b, pickPl.size, pickAl.size); }
+  const toggleIds = (ids, on) => { for (const id of ids.filter(avail)) on ? pick.add(id) : pick.delete(id); };
+  host.addEventListener('click', (e) => {
+    const more = e.target.closest('[data-pkmore]');
+    if (more) { open[more.dataset.pkmore] = true; return render(); }
+    const r = e.target.closest('[data-pk]');
+    if (!r) return;
+    const k = r.dataset.pk, id = r.dataset.id;
+    if (k === 't') { if (!avail(id)) return; pick.has(id) ? pick.delete(id) : pick.add(id); }
+    else {
+      let ids;
+      if (k === 'all') ids = tracks.map((t) => t.id);
+      else if (k === 'allmusic') ids = tracks.filter((t) => !isSnd(t)).map((t) => t.id);
+      else if (k === 'allsounds') ids = tracks.filter(isSnd).map((t) => t.id);
+      else if (k === 'al') ids = songIds(((idx.albums || []).find((a) => a.id === id) || {}).items);
+      else ids = songIds(((idx.playlists || []).find((p) => p.id === id) || {}).items);
+      const st = k === 'pl' && pickPl.has(id) ? 'on' : k === 'al' && pickAl.has(id) ? 'on' : groupState(ids);
+      const on = st !== 'on';
+      toggleIds(ids, on);
+      if (k === 'pl') on ? pickPl.add(id) : pickPl.delete(id);
+      if (k === 'al') on ? pickAl.add(id) : pickAl.delete(id);
+      if (k === 'all' || k === 'allmusic' || k === 'allsounds') { if (!on) { pickPl.clear(); pickAl.clear(); } }
+    }
+    render();
+  });
+  render();
+  return {
+    selection: () => ({ trackIds: [...pick].filter(avail), playlistIds: [...pickPl], albumIds: [...pickAl] }),
+    total, render,
+    done: () => onDone && onDone({ trackIds: [...pick].filter(avail), playlistIds: [...pickPl], albumIds: [...pickAl] }),
+  };
+}
+// the part of an index that a selection asks for (albums come along when all their songs are there)
+function pickedIndex(idx, sel, have = () => false) {
+  const want = new Set(sel.trackIds);
+  const got = (id) => want.has(id) || have(id);
+  return {
+    ...idx,
+    tracks: idx.tracks.filter((t) => want.has(t.id)),
+    playlists: (idx.playlists || []).filter((p) => sel.playlistIds.includes(p.id)),
+    albums: (idx.albums || []).filter((a) => sel.albumIds.includes(a.id) || ((a.items || []).length && a.items.every(got) && a.items.some((id) => want.has(id)))),
+    soundBoard: undefined, musicBoard: undefined,
+  };
+}
+
+// read the relay (TURN) settings someone pastes: the ICE servers list from Metered/Open Relay, Cloudflare or any other
+function parseTurn(text) {
+  let v;
+  try { v = JSON.parse(String(text).trim().replace(/^[^[{]*/, '').replace(/[^\]}]*$/, '')); } catch { return null; }
+  if (v && !Array.isArray(v)) v = v.iceServers || [v];
+  if (!Array.isArray(v)) return null;
+  const out = v.filter((x) => x && x.urls && x.username && x.credential && [].concat(x.urls).some((u) => /^turns?:/i.test(u)))
+    .map((x) => ({ urls: [].concat(x.urls).filter((u) => /^turns?:/i.test(u)), username: String(x.username), credential: String(x.credential) }));
+  return out.length ? out : null;
+}
+
 // ---------------------------------------------------------------- friends & devices: send music straight to someone's M3R4K1
 let p2pReady = false, p2pFail = '';
 const phoneName = () => (S.settings.deviceName || '').trim() || 'Phone';
@@ -2546,6 +2657,8 @@ const p2pHost = {
   save: (d) => { S.p2p = d; saveState(); },
   deviceName: phoneName,
   relayUrls: () => (S.settings.p2pRelays && S.settings.p2pRelays.length ? S.settings.p2pRelays : null),
+  turn: () => (Array.isArray(S.settings.turn) && S.settings.turn.length ? S.settings.turn : null),
+  setTurn: (t) => { S.settings.turn = t; saveState(); },
   emit: (type, d) => {
     if (type === 'contacts' || type === 'paired') { renderFriends(); if (view.tab === 'more') renderMain(); }
     if (type === 'paired') toast(`${d.contact.name} added`, 2500);
@@ -2679,6 +2792,32 @@ function renderFriends() {
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') doAdd(inp.value); });
     return;
   }
+  if (fr.stage === 'relay') {
+    const cur = Array.isArray(S.settings.turn) ? S.settings.turn : null;
+    body.innerHTML = `<h2 class="sheet-title">Relay</h2>
+      <p style="margin:0 4px 12px;line-height:1.55;color:var(--text-2)">Phones on different networks (mobile data, another Wi-Fi) often can't connect straight to each other. A relay passes the music along, still encrypted. Status: <b>${cur ? `on · ${plural(cur.length, 'server')}` : 'off'}</b></p>
+      <ol class="relay-steps"><li>Make a free account at <b>metered.ca</b> → <b>Open Relay</b> (20 GB a month free).</li><li>Copy the <b>ICE servers</b> list from its dashboard.</li><li>Paste it here. Your own devices get it automatically.</li></ol>
+      <div class="field"><textarea id="turn-in" rows="6" placeholder='[{"urls":"turn:…","username":"…","credential":"…"}]' style="font-family:var(--mono);font-size:12px"></textarea></div>
+      <button class="btn primary block" data-fr="relay-save">${ic.check} Save</button>
+      ${cur ? '<button class="btn block" data-fr="relay-off" style="margin-top:10px">Turn off</button>' : ''}
+      <button class="btn ghost block" data-fr="check" style="margin-top:10px">Back</button>`;
+    return;
+  }
+  if (fr.stage === 'check') {
+    const st = p2pReady ? P2P.status() : { relays: [], contacts: [], log: [], code: '' };
+    const open = st.relays.filter((r) => r.open).length;
+    body.innerHTML = `<h2 class="sheet-title">Connection check</h2>
+      <div class="cc-top"><div><span class="label">Meeting points</span><b class="code-big">${open}/${st.relays.length}</b></div><div><span class="label">Your code</span><b class="code-big">${esc(st.code)}</b></div></div>
+      <p class="hint" style="margin:8px 4px 12px">${!st.relays.length ? 'Not started yet.' : open ? 'This phone can be found. If someone still shows offline, M3R4K1 is probably closed or asleep on their side.' : "Can't reach any meeting point. Check your internet, or whether a VPN or ad blocker is blocking it."}</p>
+      <div class="cc-list">${st.contacts.map((c) => `<div><span class="reddot" style="background:${c.online ? '#3ddc84' : 'var(--dot-off)'}"></span>${esc(c.name)} <span class="hint">${c.online ? 'online' : 'not found right now'}</span></div>`).join('')}</div>
+      <pre class="cc-log">${esc(st.log.slice(-30).join('\n'))}</pre>
+      <button class="btn primary block" data-fr="retry">${ic.wifi} Look again</button>
+      <button class="btn block" data-fr="relay" style="margin-top:10px">Relay for far-away devices · ${st.turn ? 'on' : 'off'}</button>
+      <button class="btn block" data-fr="copylog" style="margin-top:10px">${ic.copy} Copy the log</button>
+      <button class="btn ghost block" data-fr="list" style="margin-top:10px">Back</button>`;
+    clearTimeout(fr.ccTimer); fr.ccTimer = setTimeout(() => { if (fr && fr.stage === 'check') renderFriends(); }, 2000);
+    return;
+  }
   if (fr.stage === 'me') {
     const base = location.href.replace(/[?#].*$/, '');
     let qr = '';
@@ -2698,6 +2837,7 @@ function renderFriends() {
       : list.length ? `<div class="c-list">${list.map(contactRow).join('')}</div>`
       : `<div class="send-empty"><b>Nobody here yet.</b><br>Add your computer, your other phone or a friend who uses M3R4K1. You swap codes once, then sending is one tap.</div>`}
     <button class="btn block" data-fr="add" style="margin-top:12px">${ic.plus} Add someone</button>
+    <button class="btn ghost block" data-fr="check" style="margin-top:8px">${ic.wifi} Connection check</button>
     <div class="field" style="margin-top:18px"><label>Others see you as</label><input id="dev-name" value="${esc(phoneName())}" maxlength="40" /></div>
     <p class="hint" style="margin:10px 4px">Music goes straight from device to device, encrypted. M3R4K1 has to be open on both, and both need internet. If someone's offline, send it as a file instead.</p>`;
 }
@@ -2757,6 +2897,12 @@ function frClick(e) {
     case 'add': stopScanner(); fr.stage = 'add'; return renderFriends();
     case 'scan': fr.stage = 'scan'; return renderFriends();
     case 'me': fr.stage = 'me'; return renderFriends();
+    case 'check': fr.stage = 'check'; return renderFriends();
+    case 'relay': fr.stage = 'relay'; return renderFriends();
+    case 'relay-save': { const t = parseTurn(fr.el.querySelector('#turn-in').value); if (!t) return toast("That doesn't look like a TURN server list. Copy the whole ICE servers list.", 4000); S.settings.turn = t; saveState(); P2P.restart(); toast(`Relay on · ${plural(t.length, 'server')}`); fr.stage = 'check'; return renderFriends(); }
+    case 'relay-off': S.settings.turn = null; saveState(); P2P.restart(); toast('Relay off'); fr.stage = 'check'; return renderFriends();
+    case 'retry': P2P.wake(true); return toast('Looking again…');
+    case 'copylog': { const st = P2P.status(); navigator.clipboard.writeText([`M3R4K1 phone ${APP_VERSION} · ${st.code}`, ...st.relays.map((r) => `${r.open ? 'open ' : 'closed'} ${r.url}`), ...st.log].join('\n')).then(() => toast('Log copied')).catch(() => toast("Couldn't copy")); return; }
     case 'mine': fr.mine = !fr.mine; b.classList.toggle('on', fr.mine); return;
     case 'go': return doAdd(fr.el.querySelector('#fr-code').value);
     case 'stop': { const s = p2pSending.get(code); if (s) s.abort.abort(); return; }
@@ -2777,17 +2923,12 @@ function renameContact(c) {
   el.querySelector('[data-x="yes"]').onclick = () => { const v = el.querySelector('[data-f="v"]').value.trim(); closeTop(); if (v) P2P.update(c.code, { name: v }); };
 }
 function chooseWhat(c) {
-  const items = [{ label: `Whole library · ${plural(S.tracks.length, 'song')}`, icon: ic.library, act: () => sendTo(c, { all: true }) }];
-  if (S.playlists.length) items.push({ header: 'A playlist' }, ...S.playlists.map((p) => ({ label: p.name, icon: ic.playlist, act: () => sendTo(c, { playlistIds: [p.id] }) })));
-  if (S.albums.length) items.push({ header: 'An album' }, ...S.albums.map((a) => ({ label: a.title, icon: ic.album, act: () => sendTo(c, { albumIds: [a.id] }) })));
-  actionSheet(`<span class="label">Send to ${esc(c.name)}</span>`, items);
+  const idx = { tracks: S.tracks, playlists: S.playlists, albums: S.albums };
+  const sizeOf = (id) => { const t = byId.get(id); return t ? t.audioSize || 0 : 0; };
+  pickerLayer(`Send to ${c.name}`, idx, { mode: 'send', sizeOf, verb: 'Send', icon: ic.send }, (sel) => sendTo(c, sel));
 }
 async function sendTo(c, sel) {
   if (!c || p2pSending.has(c.code)) return;
-  if (!c.online) {
-    if (await confirmSheet(`${c.name} isn't online`, 'M3R4K1 has to be open on their side. You can send it as a file instead (Telegram, Quick Share…), and they open it with M3R4K1.', 'Send as a file')) sendFile(sel);
-    return;
-  }
   const ac = new AbortController();
   const st = { text: 'Connecting…', abort: ac };
   p2pSending.set(c.code, st);
@@ -2797,6 +2938,7 @@ async function sendTo(c, sel) {
     const r = await P2P.send(c.code, sel, {
       signal: ac.signal,
       onState: (s) => {
+        if (s.state === 'looking') set(`looking for ${firstName(c.name)}…`);
         if (s.state === 'offered') set(`waiting for ${firstName(c.name)} to accept…`);
         if (s.state === 'accepted') set('starting…');
         if (s.state === 'sending') set(`${s.done}/${s.total} · ${s.totalBytes ? Math.round((s.bytes / s.totalBytes) * 100) : 0}%`);
@@ -2805,6 +2947,11 @@ async function sendTo(c, sel) {
     toast(r.added ? `Sent ${plural(r.added, 'song')} to ${c.name}` : `${c.name} already had all of it`, 3500);
   } catch (e) {
     const k = e && e.kind;
+    if (k === 'offline') {
+      p2pSending.delete(c.code); renderFriends();
+      if (await confirmSheet(`Couldn't reach ${c.name}`, 'M3R4K1 has to be open on their side, with internet. You can send it as a file instead (Telegram, Quick Share…), and they open it with M3R4K1.', 'Send as a file')) sendFile(sel);
+      return;
+    }
     toast(k === 'offline' ? `${c.name} isn't online` : k === 'declined' ? `${c.name} said no thanks` : k === 'noanswer' ? `${c.name} didn't answer`
       : k === 'cancel' ? 'Stopped' : k === 'theycancelled' ? `${c.name} stopped it` : `Couldn't finish: ${(e && e.message) || e}`, 4000);
   } finally { p2pSending.delete(c.code); renderFriends(); }
@@ -2832,38 +2979,31 @@ async function sendFile(sel) {
   setTimeout(() => URL.revokeObjectURL(url), 120000);
   toast(`Saved ${name} to Downloads`, 3000);
 }
-// my own device: see what it has, take what I want
+// my own device: see what it has, take exactly what I want
 async function getFrom(c) {
-  if (!c.online) return toast(`${c.name} isn't online`);
   toast(`Asking ${c.name}…`, 1500);
   let r;
-  try { r = await P2P.browse(c.code); } catch (e) { return toast(`Couldn't ask ${c.name}: ${(e && e.message) || e}`, 3500); }
+  try { r = await P2P.browse(c.code); } catch (e) { return toast(e && e.kind === 'offline' ? `Couldn't reach ${c.name}. M3R4K1 has to be open there.` : `Couldn't ask ${c.name}: ${(e && e.message) || e}`, 3500); }
   const idx = r.index;
   const files = new Map(idx.files.map((f) => [f.name, f.size]));
-  const newIds = idx.tracks.filter((t) => !byId.has(t.id)).map((t) => t.id);
-  const sizeOf = (ids) => ids.reduce((s, id) => s + (files.get(`audio/${id}`) || 0) + (files.get(`cover/${id}`) || 0), 0);
-  const newOf = (items) => (items || []).filter((id) => !isSec(id) && newIds.includes(id));
-  const row = (k, o, name, ids) => `<label class="get-row"><input type="checkbox" data-k="${k}" data-id="${o.id}"/><span class="gr-name">${esc(name)}<small>${ids.length ? `${plural(ids.length, 'new song')} · ${fmtBytes(sizeOf(ids))}` : 'you have it all'}</small></span></label>`;
-  const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-g="close" aria-label="Close">${ic.down}</button><span class="label">Get from ${esc(c.name)}</span><span style="width:40px"></span></div>
-    <div class="get-body">
-      <label class="get-row all"><input type="checkbox" data-k="all"/><span class="gr-name"><b>Everything new</b><small>${newIds.length ? `${plural(newIds.length, 'song')} · ${fmtBytes(sizeOf(newIds))}` : 'nothing new'}</small></span></label>
-      ${idx.playlists.length ? `<div class="label" style="margin:16px 4px 8px">Playlists</div>${idx.playlists.map((p) => row('pl', p, p.name, newOf(p.items))).join('')}` : ''}
-      ${idx.albums.length ? `<div class="label" style="margin:16px 4px 8px">Albums</div>${idx.albums.map((a) => row('al', a, a.title, newOf(a.items))).join('')}` : ''}
-      <button class="btn primary block" data-g="go" style="margin-top:18px">${ic.receive} Get</button>
-    </div>`, { type: 'full' });
+  const sizeOf = (id) => (files.get(`audio/${id}`) || 0) + (files.get(`cover/${id}`) || 0);
+  const have = (id) => byId.has(id);
+  pickerLayer(`Get from ${c.name}`, idx, { mode: 'get', have, sizeOf, verb: 'Get', icon: ic.receive }, (sel) => {
+    setTimeout(() => P2P.receive(c, r.oid, pickedIndex(idx, sel, have)).catch(() => {}), 80);
+  });
+}
+// a full-screen picker with a sticky button at the bottom
+function pickerLayer(title, idx, opts, onGo) {
+  const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-g="close" aria-label="Close">${ic.down}</button><span class="label">${esc(title)}</span><span style="width:40px"></span></div>
+    <div class="pk-body"></div>
+    <div class="pk-foot"><span class="hint" id="pk-sum">Tick what you want</span><button class="btn primary" data-g="go" disabled>${opts.icon || ic.check} ${esc(opts.verb || 'OK')}</button></div>`, { type: 'full' });
+  const sum = el.querySelector('#pk-sum'), btn = el.querySelector('[data-g="go"]');
   el.querySelector('[data-g="close"]').onclick = () => closeTop();
-  el.querySelector('[data-g="go"]').onclick = () => {
-    const all = el.querySelector('[data-k="all"]').checked;
-    const pl = $$('[data-k="pl"]:checked', el).map((x) => x.dataset.id), al = $$('[data-k="al"]:checked', el).map((x) => x.dataset.id);
-    const want = new Set(all ? newIds : []);
-    idx.playlists.filter((p) => pl.includes(p.id)).forEach((p) => (p.items || []).forEach((id) => !isSec(id) && want.add(id)));
-    idx.albums.filter((a) => al.includes(a.id)).forEach((a) => (a.items || []).forEach((id) => want.add(id)));
-    if (!want.size && !pl.length && !al.length) return toast('Pick something first');
-    closeTop();
-    const sub = { ...idx, tracks: idx.tracks.filter((t) => want.has(t.id)), playlists: all ? idx.playlists : idx.playlists.filter((x) => pl.includes(x.id)), albums: all ? idx.albums : idx.albums.filter((x) => al.includes(x.id)) };
-    if (!all) { delete sub.soundBoard; delete sub.musicBoard; }
-    setTimeout(() => P2P.receive(c, r.oid, sub).catch(() => {}), 80);
-  };
+  const pk = musicPicker(el.querySelector('.pk-body'), idx, {
+    ...opts,
+    onCount: (n, b, np, na) => { sum.textContent = n ? `${plural(n, 'song')} · ${fmtBytes(b)}` : np || na ? 'Nothing new in that' : 'Tick what you want'; btn.disabled = !n && !np && !na; },
+  });
+  btn.onclick = () => { const sel = pk.selection(); closeTop(); onGo(sel); };
 }
 
 // ---------------------------------------------------------------- receive (Wi-Fi / file)
@@ -2882,14 +3022,16 @@ function renderRx() {
   const body = rx.el.querySelector('#rx-body');
   const mirror = `<div class="set-group" style="margin-top:14px"><div class="set-row" style="border:none"><div class="sl"><b>Mirror the computer</b><span>Also remove songs from this phone that you deleted on the computer</span></div><button class="toggle ${S.settings.mirror ? 'on' : ''}" data-rx="mirror" aria-label="Mirror"></button></div></div>`;
   if (rx.stage === 'intro') {
-    body.innerHTML = `<div class="rx-hero"><div class="big-circle">${dotGlyph(NOTE, 'glyph')}</div><h2 class="sheet-title" style="text-align:center;margin-bottom:0">From your computer</h2></div>
+    body.innerHTML = `<div class="rx-hero"><div class="big-circle">${dotGlyph(NOTE, 'glyph')}</div><h2 class="sheet-title" style="text-align:center;margin-bottom:0">Get music</h2></div>
+      <button class="btn primary block" data-rx="friends">${ic.send} Friends &amp; devices</button>
+      <p class="hint" style="text-align:center;margin:8px 4px 18px">Easiest: add your computer once with its code, then send or get music anytime.</p>
+      <div class="label" style="margin:0 6px 8px">Or the old way, on the same Wi-Fi</div>
       <div class="rx-steps">
-        <div class="rx-step"><b>01</b><span>On your computer, open M3R4K1 and click <strong>Send to phone</strong>.</span></div>
+        <div class="rx-step"><b>01</b><span>On your computer, open M3R4K1 and click <strong>Send</strong>, then <strong>Old way: phone on the same Wi-Fi</strong>.</span></div>
         <div class="rx-step"><b>02</b><span>Scan the code with your phone's <strong>camera app</strong> (or Google Lens) and open the link.</span></div>
         <div class="rx-step"><b>03</b><span>Tap <strong>Receive on this phone</strong>. Songs, albums, covers and playlists copy over Wi-Fi.</span></div>
       </div>
-      <button class="btn primary block" data-rx="friends">${ic.send} Easiest: Friends &amp; devices (a code, no Wi-Fi setup)</button>
-      <button class="btn block" data-rx="scan" style="margin-top:10px">${ic.scan} Scan inside the app instead</button>
+      <button class="btn block" data-rx="scan">${ic.scan} Scan inside the app instead</button>
       <button class="btn ghost block" data-rx="manual" style="margin-top:10px">Type the code</button>
       <button class="btn ghost block" data-rx="file" style="margin-top:10px">${ic.file} Import library file</button>
       <button class="link-btn" data-rx="file-any">Can't see the file? Show all files</button>

@@ -20,6 +20,9 @@ const P2P = (() => {
   const outgoing = new Map(); // oid -> pending send
   const shares = new Map(); // oid -> { code, keys:Set }
   const incoming = new Map(); // oid -> { cancel }
+  const logs = [];
+  const log = (...a) => { logs.push(`${new Date().toTimeString().slice(0, 8)} ${a.join(' ')}`); if (logs.length > 120) logs.shift(); };
+  const watchErrors = (room, label) => { try { room.onError((e) => log('!', label, e && e.code, e && e.turnConfigured !== undefined ? `relay:${e.turnConfigured ? 'yes' : 'none'}` : '', e && e.message ? String(e.message).slice(0, 80) : '')); } catch { /* older lib */ } };
 
   const enc = new TextEncoder();
   const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -40,7 +43,7 @@ const P2P = (() => {
     const c = { appId: APP, identity: ident, password };
     const urls = H.relayUrls && H.relayUrls();
     if (urls && urls.length) c.relayConfig = { urls, redundancy: Math.min(urls.length, 4) };
-    else c.relayConfig = { redundancy: 5 };
+    else c.relayConfig = { redundancy: 8 };
     const turn = H.turn && H.turn();
     if (turn) c.turnConfig = turn;
     return c;
@@ -63,9 +66,15 @@ const P2P = (() => {
     if (data.identity) { try { ident = await Trystero.importUserIdentity(data.identity); } catch { ident = null; } }
     if (!ident) { ident = await Trystero.createUserIdentity(); data.identity = Trystero.exportUserIdentity(ident); await save(); }
     myCode = await codeOf(ident.userId);
+    log('start', fmt(myCode), `${data.contacts.length} contacts`);
     openInvite();
     for (const c of data.contacts) openContact(c);
     emit('contacts');
+    // keep looking for contacts that seem offline: when the app comes back to the screen, and every so often
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => wake(true), 1200); });
+      setInterval(() => { if (document.visibilityState === 'visible') wake(); }, 75000);
+    }
     return myCode;
   }
   async function stop() {
@@ -77,6 +86,7 @@ const P2P = (() => {
   // ------------------------------------------------------------------ my invite room: people add me by typing my code
   function openInvite() {
     const room = Trystero.joinRoom(config('m3r4k1-invite-' + myCode), 'inv-' + myCode);
+    watchErrors(room, 'my-code');
     const pair = room.makeAction('pair');
     const answer = room.makeAction('pairok');
     const who = room.makeAction('whoami');
@@ -114,6 +124,8 @@ const P2P = (() => {
     const have = contact(code);
     if (have) return { contact: have, existed: true };
     const room = Trystero.joinRoom(config('m3r4k1-invite-' + code), 'inv-' + code);
+    watchErrors(room, 'adding');
+    log('adding', fmt(code));
     const pair = room.makeAction('pair');
     const answer = room.makeAction('pairok');
     try {
@@ -171,6 +183,9 @@ const P2P = (() => {
       const room = Trystero.joinRoom(config(c.secret), await roomIdFor(c));
       if (rooms.get(c.code) !== slot) { room.leave().catch(() => {}); return; }
       slot.room = room;
+      slot.since = Date.now();
+      watchErrors(room, c.name);
+      log('looking for', c.name);
       const a = slot.a = {
         hi: room.makeAction('hi'), offer: room.makeAction('offer'), reply: room.makeAction('reply'),
         prog: room.makeAction('prog'), get: room.makeAction('get', { kind: 'request' }), browse: room.makeAction('browse', { kind: 'request' }),
@@ -178,13 +193,15 @@ const P2P = (() => {
       };
       const isThem = (userId) => userId === c.userId;
       room.onPeerJoin(({ peerId, userId }) => {
-        if (!isThem(userId)) return;
+        if (!isThem(userId)) { log('someone else in', c.name + "'s room"); return; }
+        log('online:', c.name, `(${Math.round((Date.now() - slot.since) / 100) / 10}s)`);
         slot.peerId = peerId; c.seen = Date.now(); save();
-        a.hi.send({ name: H.deviceName(), code: myCode }, { target: peerId }).catch(() => {});
+        a.hi.send({ name: H.deviceName(), code: myCode, turn: c.mine && H.turn ? H.turn() || undefined : undefined }, { target: peerId }).catch(() => {});
         emit('contacts');
       });
       room.onPeerLeave(({ peerId }) => {
         if (slot.peerId !== peerId) return;
+        log('offline:', c.name);
         slot.peerId = null; emit('contacts');
         for (const [oid, o] of outgoing) if (o.code === c.code) o.fail(err('gone', 'Connection lost'));
         for (const [, x] of incoming) if (x.code === c.code) x.lost && x.lost();
@@ -193,6 +210,8 @@ const P2P = (() => {
         if (!isThem(userId) || !m) return;
         const name = String(m.name || '').slice(0, 60);
         if (name && name !== c.name && !c.renamed) { c.name = name; save(); }
+        // my own device has a relay set up and I don't: take it
+        if (c.mine && Array.isArray(m.turn) && m.turn.length && H.setTurn && !(H.turn && H.turn())) { log('got relay settings from', c.name); H.setTurn(m.turn); setTimeout(restart, 500); }
         emit('contacts');
       });
       a.bye.onMessage(async (m, { userId }) => { if (isThem(userId)) { await remove(c.code); emit('removed-by', { contact: c }); } });
@@ -227,6 +246,18 @@ const P2P = (() => {
     if (slot.room) { try { await slot.room.leave(); } catch { /* gone */ } }
   }
   const isOnline = (code) => !!(rooms.get(code) && rooms.get(code).peerId);
+  // leave and join a contact's room again: a fresh "I'm here" reaches them right away
+  const kicked = new Map();
+  async function kick(code, force) {
+    const c = contact(code);
+    if (!c || isOnline(code)) return;
+    if (!force && Date.now() - (kicked.get(code) || 0) < 20000) return;
+    kicked.set(code, Date.now());
+    log('rejoin', c.name);
+    await closeContact(code);
+    if (contact(code)) openContact(c);
+  }
+  function wake(force) { if (data) for (const c of data.contacts) kick(c.code, force); }
   async function waitOnline(code, ms) {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) { if (isOnline(code)) return true; await new Promise((r) => setTimeout(r, 250)); }
@@ -236,8 +267,14 @@ const P2P = (() => {
   // ------------------------------------------------------------------ sending
   async function send(code, selection, { signal, onState } = {}) {
     const c = contact(code); if (!c) throw err('nocontact');
+    const state0 = (s) => { try { onState && onState(s); } catch { /* ui */ } };
+    if (!isOnline(code)) {
+      state0({ state: 'looking' });
+      await kick(code, true);
+      if (!(await waitOnline(code, 20000))) { log('send: not found', c.name); throw err('offline'); }
+    }
     const slot = rooms.get(code);
-    if (!(await waitOnline(code, 4000))) throw err('offline');
+    log('send to', c.name);
     const { index, keys, summary } = await H.makeIndex(selection);
     if (!index.tracks.length && !index.playlists.length && !index.albums.length) throw err('empty', 'Nothing to send');
     const oid = rid(10);
@@ -248,7 +285,7 @@ const P2P = (() => {
       const timer = setTimeout(() => o.fail(err('noanswer')), REPLY_WAIT);
       const o = {
         code,
-        fail: (e) => { clearTimeout(timer); outgoing.delete(oid); shares.delete(oid); reject(e); },
+        fail: (e) => { clearTimeout(timer); outgoing.delete(oid); shares.delete(oid); log('send failed:', e.kind || '', e.message || ''); reject(e); },
         onReply: (m) => {
           if (replied) return; replied = true; clearTimeout(timer);
           if (!m.ok) return o.fail(err('declined'));
@@ -329,8 +366,8 @@ const P2P = (() => {
   async function browse(code) {
     const c = contact(code); if (!c) throw err('nocontact');
     if (!c.mine) throw err('notmine');
+    if (!isOnline(code)) { await kick(code, true); if (!(await waitOnline(code, 20000))) throw err('offline'); }
     const slot = rooms.get(code);
-    if (!(await waitOnline(code, 4000))) throw err('offline');
     const r = await slot.a.browse.request({}, { target: slot.peerId, timeoutMs: 120000 });
     return r;
   }
@@ -346,8 +383,15 @@ const P2P = (() => {
   // forget stale shares
   setInterval(() => { const now = Date.now(); for (const [oid, s] of shares) if (now - s.touched > 30 * 60000 && !outgoing.has(oid)) shares.delete(oid); }, 60000);
 
+  function status() {
+    let relays = [];
+    try { relays = Object.entries(Trystero.getRelaySockets ? Trystero.getRelaySockets() : {}).map(([url, ws]) => ({ url: url.replace(/^wss?:\/\//, ''), open: !!ws && ws.readyState === 1 })); } catch { /* none */ }
+    const turn = H.turn && H.turn();
+    return { code: fmt(myCode), relays, turn: turn ? turn.length : 0, contacts: data ? data.contacts.map((c) => ({ name: c.name, online: isOnline(c.code), seen: c.seen })) : [], log: logs.slice() };
+  }
+
   return {
-    init, stop, restart, add, remove: forget, update, send, browse, receive, rename,
+    init, stop, restart, wake, status, add, remove: forget, update, send, browse, receive, rename,
     code: () => myCode, codeText: () => fmt(myCode), fmt, norm,
     contacts: () => (data ? data.contacts.map((c) => ({ ...c, secret: undefined, online: isOnline(c.code) })) : []),
     isOnline, ready: () => !!myCode,
