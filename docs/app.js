@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -1496,7 +1496,7 @@ function moreView() {
     else if (isIOS) install = `<div class="big-tile"><div class="bt-icon">${ic.install}</div><div><b>Add to Home Screen</b><span class="hint">Tap the Share button in Safari, then “Add to Home Screen”.</span></div></div>`;
   }
   return head('Make it yours', 'More') + `
-    <button class="big-tile red" data-act="friends"><div class="bt-icon">${ic.send}</div><div><b>Friends &amp; devices</b><span class="label">${p2pReady ? `Your code ${esc(P2P.codeText())} · ${(() => { const n = P2P.contacts().filter((c) => c.online).length; return n ? `${n} online` : plural(P2P.contacts().length, 'contact'); })()}` : 'Send and get music with a code'}</span></div></button>
+    <button class="big-tile red" data-act="friends"><div class="bt-icon">${ic.send}</div><div><b>Friends &amp; devices</b><span class="label">${!p2pEnabled() ? 'Off · send privately as a file' : p2pReady ? `Your code ${esc(P2P.codeText())} · ${(() => { const n = P2P.contacts().filter((c) => c.online).length; return n ? `${n} online` : plural(P2P.contacts().length, 'contact'); })()}` : 'Send and get music with a code'}</span></div></button>
     <button class="big-tile" data-act="receive"><div class="bt-icon">${ic.receive}</div><div><b>Receive from computer</b><span class="label">Same Wi-Fi · or library file</span></div></button>
     <button class="big-tile" data-act="add-phone"><div class="bt-icon">${ic.plus}</div><div><b>Add from this phone</b><span class="label">Songs or a whole folder · MP3 · WAV · FLAC · M4A · OGG</span></div></button>
     <button class="big-tile" data-act="stats"><div class="bt-icon">${ic.chart}</div><div><b>Your stats</b><span class="label">${(() => { const [f, t2] = statsRange('month'); const r = statsFor(f, t2); return r.music > 60 ? `${hrs(r.music)} this month` : 'Top songs, artists, hours'; })()}</span></div></button>
@@ -2671,7 +2671,16 @@ const p2pHost = {
   async readChunk(key, off, len) { const b = await blobFor(key); return b.slice(off, off + len).arrayBuffer(); },
   receive: (o) => p2pReceive(o),
 };
+// Friends & devices is opt-in: while it's off, M3R4K1 connects to nothing at all
+const p2pEnabled = () => (S.settings.p2pOn === undefined ? !!(S.p2p && S.p2p.identity) : !!S.settings.p2pOn);
+const P2P_EXPLAIN = 'When it\'s on, M3R4K1 connects to public meeting points (Nostr relays) so your contacts can find you. They never see your music, names or files, but like any server they see your IP address, when you\'re online, and could tell which devices look for each other.';
+function setP2P(on) {
+  S.settings.p2pOn = !!on;
+  saveStateNow().then(() => { if (on) { p2pFail = ''; startP2P(); toast('Friends & devices on'); } else location.reload(); });
+}
 async function startP2P() {
+  if (!p2pEnabled()) { p2pReady = false; renderFriends(); return; }
+  if (p2pReady) return;
   try {
     if (typeof Trystero === 'undefined' || typeof P2P === 'undefined') throw new Error('missing library');
     await P2P.init(p2pHost);
@@ -2828,6 +2837,18 @@ function renderFriends() {
       <button class="btn ghost block" data-fr="list">Back</button>`;
     return;
   }
+  if (!p2pEnabled()) {
+    const what = fr.sel ? phoneSelection(fr.sel) : null;
+    body.innerHTML = `${what ? `<div class="send-what">${ic.library}<div><span class="label">Sending</span><b>${esc(what.title)}</b></div></div>` : ''}
+      <h2 class="sheet-title">Send privately</h2>
+      <p style="margin:0 4px 14px;line-height:1.55;color:var(--text-2)">Nothing leaves this phone except the file you send. Share it over <b>Bluetooth</b>, <b>Quick Share</b>, a cable or Signal. No internet, no servers. The other phone opens it with M3R4K1 (Receive → Import library file, or Share → M3R4K1).</p>
+      <button class="btn primary block" data-fr="private-send">${ic.send} ${what ? 'Send this as a file' : 'Choose what to send'}</button>
+      <button class="btn block" data-fr="private-get" style="margin-top:10px">${ic.receive} Open a file someone sent me</button>
+      <div class="set-group" style="margin-top:22px"><h4>Friends &amp; devices · off</h4>
+        <p class="hint" style="margin:6px 4px 12px">Send with a code while both apps are open. ${P2P_EXPLAIN}</p>
+        <button class="btn block" data-fr="p2p-on">${ic.wifi} Turn on</button></div>`;
+    return;
+  }
   const list = p2pReady ? P2P.contacts().sort((a, b) => (b.online - a.online) || (b.mine - a.mine) || String(a.name).localeCompare(b.name)) : [];
   const what = fr.sel ? phoneSelection(fr.sel) : null;
   body.innerHTML = `
@@ -2839,7 +2860,9 @@ function renderFriends() {
     <button class="btn block" data-fr="add" style="margin-top:12px">${ic.plus} Add someone</button>
     <button class="btn ghost block" data-fr="check" style="margin-top:8px">${ic.wifi} Connection check</button>
     <div class="field" style="margin-top:18px"><label>Others see you as</label><input id="dev-name" value="${esc(phoneName())}" maxlength="40" /></div>
-    <p class="hint" style="margin:10px 4px">Music goes straight from device to device, encrypted. M3R4K1 has to be open on both, and both need internet. If someone's offline, send it as a file instead.</p>`;
+    <p class="hint" style="margin:10px 4px">Music goes straight from device to device, encrypted. M3R4K1 has to be open on both, and both need internet. ${P2P_EXPLAIN}</p>
+    <button class="btn block" data-fr="private-send" style="margin-top:6px">${ic.file} Send privately as a file (no internet)</button>
+    <button class="btn ghost block" data-fr="p2p-off" style="margin-top:8px">Turn off Friends &amp; devices</button>`;
 }
 function contactRow(c) {
   const s = p2pSending.get(c.code);
@@ -2865,6 +2888,7 @@ function setAddStatus(text, busy) {
 }
 let addAbort = null;
 async function doAdd(raw) {
+  if (!p2pEnabled()) return toast('Turn on Friends & devices first', 3000);
   for (let i = 0; i < 40 && !p2pReady && !p2pFail; i++) await new Promise((r) => setTimeout(r, 250));
   if (!p2pReady) return toast(p2pFail ? `Not available: ${p2pFail}` : 'Starting… try again in a moment');
   const v = P2P.norm(raw);
@@ -2898,6 +2922,15 @@ function frClick(e) {
     case 'scan': fr.stage = 'scan'; return renderFriends();
     case 'me': fr.stage = 'me'; return renderFriends();
     case 'check': fr.stage = 'check'; return renderFriends();
+    case 'p2p-on': return setP2P(true);
+    case 'p2p-off': return confirmSheet('Turn off Friends & devices?', 'M3R4K1 stops connecting to the meeting points. Your contacts stay saved, and you can turn it back on anytime.', 'Turn off').then((ok) => ok && setP2P(false));
+    case 'private-get': closeTop(); return setTimeout(() => importFromFile(), 80);
+    case 'private-send': {
+      if (fr.sel) return sendFile(fr.sel);
+      const idx = { tracks: S.tracks, playlists: S.playlists, albums: S.albums };
+      const sizeOf = (id) => { const t = byId.get(id); return t ? t.audioSize || 0 : 0; };
+      return pickerLayer('Send privately', idx, { mode: 'send', sizeOf, verb: 'Make the file', icon: ic.file }, (sel) => sendFile(sel));
+    }
     case 'relay': fr.stage = 'relay'; return renderFriends();
     case 'relay-save': { const t = parseTurn(fr.el.querySelector('#turn-in').value); if (!t) return toast("That doesn't look like a TURN server list. Copy the whole ICE servers list.", 4000); S.settings.turn = t; saveState(); P2P.restart(); toast(`Relay on · ${plural(t.length, 'server')}`); fr.stage = 'check'; return renderFriends(); }
     case 'relay-off': S.settings.turn = null; saveState(); P2P.restart(); toast('Relay off'); fr.stage = 'check'; return renderFriends();
