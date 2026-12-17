@@ -652,3 +652,22 @@ select.select { background: var(--tile); border: none; border-radius: 999px; pad
 .gly-styles button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .gly-ctl { display: flex; gap: 14px; align-items: center; }
 .gly-ctl .circ-btn { background: #161616; color: #f2f2f2; }
+
+/* cover cropper */
+.crop-stage { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 20px; background: #000; touch-action: none; cursor: grab; user-select: none; }
+.crop-stage.dragging { cursor: grabbing; }
+.crop-img { position: absolute; left: 50%; top: 50%; max-width: none; max-height: none; pointer-events: none; user-select: none; }
+.crop-bg { position: absolute; inset: -15%; background-size: cover; background-position: center; filter: blur(28px) brightness(.55) saturate(1.2); transition: opacity .2s; pointer-events: none; }
+.crop-grid { position: absolute; inset: 0; pointer-events: none; border-radius: 20px; box-shadow: inset 0 0 0 2px rgba(255,255,255,.85); opacity: 0; transition: opacity .2s; }
+.crop-stage.dragging .crop-grid, .crop-stage:hover .crop-grid { opacity: 1; }
+.crop-grid i { position: absolute; background: rgba(255,255,255,.35); }
+.crop-grid i:nth-child(1) { left: 33.33%; top: 0; bottom: 0; width: 1px; }
+.crop-grid i:nth-child(2) { left: 66.66%; top: 0; bottom: 0; width: 1px; }
+.crop-grid i:nth-child(3) { top: 33.33%; left: 0; right: 0; height: 1px; }
+.crop-grid i:nth-child(4) { top: 66.66%; left: 0; right: 0; height: 1px; }
+.crop-tools { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+.crop-zoom { flex: 1; min-width: 0; accent-color: var(--accent); }
+.crop-btn { height: 34px; min-width: 44px; padding: 0 12px; border-radius: 999px; border: none; background: var(--tile-2); color: var(--text); font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; cursor: pointer; }
+.crop-btn[data-crop="rot"] { font-size: 17px; letter-spacing: 0; }
+.crop-layer .layer-head .btn.sm { height: 38px; padding: 0 16px; }
+.crop-host { margin-top: 8px; }

@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.9.1';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -636,14 +636,136 @@ async function setCover(key, blob) {
     if (old) setTimeout(() => URL.revokeObjectURL(old), 4000);
   }
 }
-// picked cover -> checked, shrunk preview blob (or a clear message)
+// ---------------------------------------------------------------- cover cropper: pick exactly the square you want
+// cropperUI(host, img, { onChange }) → { render(), export(size) → Promise<Blob>, reset() }
+// drag to move · wheel / pinch / slider to zoom · zoom out to fit the whole picture (the gap gets a soft blurred fill) · rotate
+function cropperUI(host, img, opts = {}) {
+  host.innerHTML = `<div class="crop-stage"><div class="crop-bg"></div><img class="crop-img" alt="" draggable="false"/><div class="crop-grid"><i></i><i></i><i></i><i></i></div></div>
+    <div class="crop-tools"><button class="crop-btn" data-crop="fit" title="Show the whole picture">Fit</button><input type="range" class="crop-zoom" min="0" max="1000" value="0" aria-label="Zoom"/><button class="crop-btn" data-crop="fill" title="Fill the square">Fill</button><button class="crop-btn" data-crop="rot" title="Rotate">↻</button></div>`;
+  const stage = host.querySelector('.crop-stage'), el = host.querySelector('.crop-img'), bg = host.querySelector('.crop-bg'), zoom = host.querySelector('.crop-zoom');
+  el.src = img.src; bg.style.backgroundImage = `url("${img.src}")`;
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  const st = { rot: 0, s: 1, x: 0, y: 0 }; // s = scale in frame px per image px, x/y = image centre offset from frame centre (frame px)
+  let F = 1;
+  const dims = () => (st.rot % 180 ? [H, W] : [W, H]);
+  const lim = () => { const [rw, rh] = dims(); return { fill: F / Math.min(rw, rh), fit: F / Math.max(rw, rh) }; };
+  const range = () => { const l = lim(); return { min: l.fit, max: l.fill * 6 }; };
+  const clamp = () => {
+    const r = range(); st.s = Math.min(r.max, Math.max(r.min, st.s));
+    const [rw, rh] = dims();
+    const mx = Math.abs(rw * st.s - F) / 2, my = Math.abs(rh * st.s - F) / 2;
+    st.x = Math.min(mx, Math.max(-mx, st.x)); st.y = Math.min(my, Math.max(-my, st.y));
+  };
+  const toSlider = () => { const r = range(); zoom.value = Math.round((Math.log(st.s / r.min) / Math.log(r.max / r.min)) * 1000) || 0; };
+  function render() {
+    F = stage.clientWidth || 300;
+    clamp();
+    el.style.width = `${W * st.s}px`; el.style.height = `${H * st.s}px`;
+    el.style.transform = `translate(-50%, -50%) translate(${st.x}px, ${st.y}px) rotate(${st.rot}deg)`;
+    const [rw, rh] = dims();
+    bg.style.opacity = rw * st.s < F - 0.5 || rh * st.s < F - 0.5 ? 1 : 0;
+    bg.style.transform = `rotate(${st.rot}deg)`;
+    toSlider();
+    if (opts.onChange) opts.onChange();
+  }
+  function zoomAt(ns, cx, cy) {
+    // keep the point under the cursor / fingers where it is
+    const k = ns / st.s;
+    st.x = cx - (cx - st.x) * k; st.y = cy - (cy - st.y) * k; st.s = ns;
+    render();
+  }
+  function reset() { F = stage.clientWidth || 300; st.s = lim().fill; st.x = 0; st.y = 0; render(); }
+  // pointer: one finger / mouse drags, two fingers pinch
+  const pts = new Map();
+  let last = null;
+  stage.addEventListener('pointerdown', (e) => { try { stage.setPointerCapture(e.pointerId); } catch { /* synthetic */ } pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); last = null; stage.classList.add('dragging'); });
+  stage.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const prev = pts.get(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { st.x += e.clientX - prev.x; st.y += e.clientY - prev.y; render(); return; }
+    const [a, b] = [...pts.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), r = stage.getBoundingClientRect();
+    const cx = (a.x + b.x) / 2 - r.left - r.width / 2, cy = (a.y + b.y) / 2 - r.top - r.height / 2;
+    if (last) { st.x += cx - last.cx; st.y += cy - last.cy; zoomAt(st.s * (d / last.d), cx, cy); }
+    last = { d, cx, cy };
+  });
+  const up = (e) => { pts.delete(e.pointerId); last = null; if (!pts.size) stage.classList.remove('dragging'); };
+  stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = stage.getBoundingClientRect();
+    zoomAt(st.s * Math.exp(-e.deltaY * 0.0015), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
+  }, { passive: false });
+  stage.addEventListener('dblclick', () => reset());
+  zoom.addEventListener('input', () => { const r = range(); zoomAt(r.min * Math.pow(r.max / r.min, zoom.value / 1000), 0, 0); });
+  host.querySelector('.crop-tools').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-crop]');
+    if (!b) return;
+    if (b.dataset.crop === 'fit') { st.s = lim().fit; st.x = 0; st.y = 0; render(); }
+    if (b.dataset.crop === 'fill') { st.s = lim().fill; st.x = 0; st.y = 0; render(); }
+    if (b.dataset.crop === 'rot') { st.rot = (st.rot + 90) % 360; st.s = lim().fill; st.x = 0; st.y = 0; render(); }
+  });
+  new ResizeObserver(() => { const old = F; const nf = stage.clientWidth; if (nf && old && nf !== old) { const k = nf / old; st.s *= k; st.x *= k; st.y *= k; } render(); }).observe(stage);
+  async function exportBlob(OUT = 1000) {
+    const [rw, rh] = dims();
+    // as sharp as the picture allows, never bigger than OUT
+    const size = Math.round(Math.min(OUT, Math.max(320, F / st.s)));
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = size;
+    const g = cv.getContext('2d');
+    const k = size / F;
+    g.fillStyle = '#000'; g.fillRect(0, 0, size, size);
+    if (rw * st.s < F - 0.5 || rh * st.s < F - 0.5) {
+      // the soft fill behind a picture that doesn't cover the square
+      g.save(); g.filter = 'blur(28px) brightness(0.55) saturate(1.2)';
+      const fs = Math.max(size / rw, size / rh) * 1.15;
+      g.translate(size / 2, size / 2); g.rotate((st.rot * Math.PI) / 180);
+      g.drawImage(img, (-W * fs) / 2, (-H * fs) / 2, W * fs, H * fs);
+      g.restore();
+    }
+    g.save();
+    g.translate(size / 2 + st.x * k, size / 2 + st.y * k);
+    g.rotate((st.rot * Math.PI) / 180);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, (-W * st.s * k) / 2, (-H * st.s * k) / 2, W * st.s * k, H * st.s * k);
+    g.restore();
+    return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), 'image/jpeg', 0.9));
+  }
+  requestAnimationFrame(reset);
+  return { render, reset, export: exportBlob, state: st };
+}
+// load a picture for the cropper
+function loadImage(src) {
+  return new Promise((resolve, reject) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = () => reject(new Error('decode')); im.src = src; });
+}
+// picked cover -> you choose the square -> checked, shrunk blob (or a clear message)
 async function pickCoverImage() {
   const f = await pickFile('#file-image');
   if (!f) return null;
-  try { return await normalizeCover(f[0]); } catch {
+  let big;
+  try { big = await normalizeCover(f[0], 2400); } catch {
     toast("That picture can't be read. Pick a JPG or PNG (HEIC photos: take a screenshot of it first).", 4500);
     return null;
   }
+  return cropCoverSheet(big);
+}
+function cropCoverSheet(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    loadImage(url).then((img) => {
+      let out = null;
+      const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-x="no" aria-label="Cancel">${ic.x}</button><span class="label">Crop the cover</span><button class="btn primary sm" data-x="ok">${ic.check} Done</button></div>
+        <div class="crop-host"></div><p class="hint" style="text-align:center;margin:14px 8px">Drag to move · pinch to zoom · Fit shows the whole picture</p>`,
+      { type: 'full', cls: 'crop-layer', onClose: () => { URL.revokeObjectURL(url); resolve(out); } });
+      const cr = cropperUI(el.querySelector('.crop-host'), img);
+      el.querySelector('[data-x="no"]').onclick = () => closeTop();
+      el.querySelector('[data-x="ok"]').onclick = async () => {
+        try { out = await cr.export(900); } catch { out = blob; }
+        closeTop();
+      };
+    }).catch(() => { URL.revokeObjectURL(url); resolve(blob); });
+  });
 }
 const glyphCache = new Map();
 function coverHTML(url, cls = '', extra = '', glyph = NOTE) {
