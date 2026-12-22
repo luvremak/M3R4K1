@@ -25,8 +25,9 @@ A dot-matrix music player for the music you actually own, on **Windows**, **Linu
 - **Seamless loop:** a track loops with no gap or click at the seam
 - **Loop rules:** right-click the repeat button (or *Loop this…* in a song's menu) for *forever*, *3, 5, 10 or 21 times*, or *30 min* up to *8 hours (all night)*
 - **Daily goal:** give a track a goal like 3 listens a day; the Sounds page (Sounds tab on the phone) shows today's goals and your streak
-- **Night report:** anything that plays between 22:00 and 07:00 counts as a night, with hours, loops and what played. Last night shows on the Sounds page, every night in Stats
-- **Calendar and journal** in Stats: each day shows whether you hit your goals, had a night session or wrote something. Rate how you feel (1–5) and write a note. It all stays on the device and is never sent anywhere, not even to your own devices
+- **Night report:** anything that plays between 22:00 and 07:00 counts as a night, with hours, loops and what played. Last night shows on the Sounds page, every night in **Sounds stats**
+- **Sounds stats** (a button on the Sounds page) has your streak, a calendar, the last 14 nights, time with sounds and subliminals, and your journal. The main Stats page is music only and never shows any of it
+- **Calendar and journal:** each day shows whether you hit your goals, had a night session or wrote something. Rate how you feel (1–5) and write a note. It all stays on the device and is never sent anywhere, not even to your own devices
 
 **Discreet mode** (new in 2.4)
 - Give a song a **code name** in Edit details. With Discreet mode on (for sounds only or everything), M3R4K1 shows the code name, and the real title, artist and cover stay out of the window title, the taskbar, your lock screen and system media controls
@@ -127,7 +128,7 @@ A dot-matrix music player for the music you actually own, on **Windows**, **Linu
 - Lyrics go to your phone too, where they show in Now Playing
 
 **Stats**
-- *Stats* in the sidebar (More → *Your stats* on the phone): hours listened, top songs, artists, albums and genres, your busiest hour, and dot charts by month and by hour of the day
+- *Stats* in the sidebar (More → *Your stats* on the phone), music only: hours listened, top songs, artists, albums and genres, your busiest hour, and dot charts by month and by hour of the day
 - Pick this month, last month, this year, earlier years or all time. Sounds are counted separately
 - Counting starts with this version
 
