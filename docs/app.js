@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.4.1';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -518,12 +518,22 @@ function hist() {
   return S.history;
 }
 const r1 = (x) => Math.round(x * 10) / 10;
+// sounds and anything with a daily goal (subliminals) are kept apart from music everywhere: Home, Stats, mixes
+const isPrivate = (t) => !!t && (t.kind === 'sound' || t.goal > 0);
+// listening per hour for one side; days from before 2.4 have no split, so they are shared out by that day's time
+function dayHours(day, side) {
+  const h = day.h || [], tot = h.reduce((a, b) => a + b, 0);
+  let hp = day.hp;
+  if (!hp) { let ps = 0, all = 0; for (const [id, s] of Object.entries(day.s || {})) { all += s; if (isPrivate(byId.get(id))) ps += s; } const f = all ? ps / all : 0; hp = h.map((v) => v * f); }
+  return side === 'sub' ? hp.slice(0, 24) : h.map((v, i) => Math.max(0, v - (hp[i] || 0)));
+}
 function histAdd(trackId, sec) {
   if (!trackId || !(sec > 0) || sec > 5) return;
   const d = new Date(), key = ymd(d), hr = d.getHours(), H = hist();
   const day = H.days[key] || (H.days[key] = { s: {}, h: new Array(24).fill(0) });
   day.s[trackId] = r1((day.s[trackId] || 0) + sec);
   day.h[hr] = r1((day.h[hr] || 0) + sec);
+  if (isPrivate(byId.get(trackId))) { day.hp = day.hp || new Array(24).fill(0); day.hp[hr] = r1((day.hp[hr] || 0) + sec); }
   const th = H.th[trackId] || (H.th[trackId] = new Array(24).fill(0));
   th[hr] = r1(th[hr] + sec);
   const nk = nightKeyOf(d);
@@ -584,7 +594,13 @@ function streak() {
   d.setDate(d.getDate() - 1);
   for (let i = 0; i < 3650; i++) { const g = goalsDay(ymd(d)); if (g.met === g.goals) { days++; d.setDate(d.getDate() - 1); } else break; }
   let best = 0, run = 0;
-  for (const key of Object.keys(hist().days).sort()) { const g = goalsDay(key); if (g.met === g.goals) { run++; best = Math.max(best, run); } else run = 0; }
+  let prev = null;
+  for (const key of Object.keys(hist().days).sort()) {
+    const g = goalsDay(key);
+    if (prev) { const d2 = new Date(prev + 'T12:00:00'); d2.setDate(d2.getDate() + 1); if (ymd(d2) !== key) run = 0; } // a day with nothing breaks the run
+    prev = key;
+    if (g.met === g.goals) { run++; best = Math.max(best, run); } else run = 0;
+  }
   return { days, today: todayDone, best: Math.max(best, days) };
 }
 // a month of days for the calendar: 'full' (every goal met) · 'part' (some listening of goal tracks) · 'heard' (listened to anything) · ''
@@ -598,7 +614,7 @@ function monthCells(y, m) {
     const key = ymd(new Date(y, m, d));
     const day = hist().days[key];
     const g = goalsDay(key);
-    const heard = !!(day && Object.values(day.s || {}).some((v) => v > 20));
+    const heard = !!(day && Object.entries(day.s || {}).some(([id, v]) => v > 20 && isPrivate(byId.get(id))));
     const night = !!nightReport(key);
     cells.push({ d, key, today: key === todayKey, future: key > todayKey, state: g.goals && g.met === g.goals && (g.any || heard) ? 'full' : g.goals && g.any ? 'part' : heard ? 'heard' : '', night, journal: !!(S.journal && S.journal[key]) });
   }
@@ -648,14 +664,14 @@ const MOODS = ['', 'Low', 'Meh', 'Okay', 'Good', 'Great'];
 function dayListening(key) {
   const day = hist().days[key];
   if (!day) return [];
-  return Object.entries(day.s || {}).filter(([id, s]) => byId.has(id) && s > 30).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  return Object.entries(day.s || {}).filter(([id, s]) => isPrivate(byId.get(id)) && s > 30).sort((a, b) => b[1] - a[1]).slice(0, 5)
     .map(([id, s]) => ({ t: byId.get(id), sec: s, plays: (day.p && day.p[id]) || 0 }));
 }
 
 // ---- discreet mode + code names: what the lock screen, notifications and lists may show
 const discreetOn = (t) => { const m = S.settings.discreet || 'off'; return m === 'all' || (m === 'sounds' && t && t.kind === 'sound'); };
 const shownTitle = (t) => (t ? (discreetOn(t) && (t.alias || '').trim() ? t.alias.trim() : t.title) : '');
-function statsFor(fromKey, toKey) {
+function statsFor(fromKey, toKey, side = 'music') {
   const days = (S.history && S.history.days) || {};
   const r = { music: 0, sound: 0, tracks: new Map(), artists: new Map(), albums: new Map(), genres: new Map(), months: new Map(), hours: new Array(24).fill(0), activeDays: 0, firstDay: null };
   const bump = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
@@ -664,7 +680,7 @@ function statsFor(fromKey, toKey) {
     let dayMusic = 0;
     for (const [id, sec] of Object.entries(day.s || {})) {
       const t = byId.get(id);
-      if (t && t.kind === 'sound') { r.sound += sec; continue; }
+      if (isPrivate(t) !== (side === 'sub')) { r.sound += sec; continue; }
       r.music += sec; dayMusic += sec;
       bump(r.tracks, id, sec);
       bump(r.months, key.slice(0, 7), sec);
@@ -674,7 +690,7 @@ function statsFor(fromKey, toKey) {
       if (al) bump(r.albums, al.id, sec);
       for (const g of genresOf(t)) bump(r.genres, g, sec);
     }
-    (day.h || []).forEach((v, i) => { r.hours[i] += v; });
+    dayHours(day, side).forEach((v, i) => { r.hours[i] += v; });
     if (dayMusic > 30) r.activeDays++;
     if (!r.firstDay || key < r.firstDay) r.firstDay = key;
   }
@@ -1736,7 +1752,7 @@ function goalsCardHTML(inner) {
 }
 function nightCardHTML(ln) {
   if (!ln) return '';
-  return `<div class="day-card night-card" data-act="stats"><div class="dc-head"><span class="label">Last night</span><span class="label">${clockOf(ln.from)} – ${clockOf(ln.to)}</span></div>
+  return `<div class="day-card night-card" data-act="sound-stats"><div class="dc-head"><span class="label">Last night</span><span class="label">${clockOf(ln.from)} – ${clockOf(ln.to)}</span></div>
     <div class="nc-big"><b class="dot">${hrs(ln.sec)}</b><span>${plural(ln.loops, 'loop')}</span></div>
     <div class="nc-top">${ln.top.map(([id, sec]) => { const t = byId.get(id); return `<span class="jr-chip">${esc(shownTitle(t))} · ${hrs(sec)}</span>`; }).join('')}</div></div>`;
 }
@@ -1856,6 +1872,7 @@ function goalSheet(ids) {
 function soundsTabView() {
   const n = S.tracks.filter(isSound).length;
   return head('Ambience', 'Sounds', `${plural(n, 'sound')} · ${S.settings.loopSounds !== false ? 'they loop until you stop them' : 'looping is off'}`)
+    + (sndArranging ? '' : `<div class="toolbar"><button class="btn" data-act="sound-stats">${ic.chart} Sounds stats</button></div>`)
     + (sndArranging ? '' : todayRowHTML() + mixesHTML('sounds')) + soundsBody();
 }
 function onListen() {
@@ -2778,16 +2795,37 @@ function pDotBars(vals, labels, rows = 7) {
   }).join('')}</div>`;
 }
 function statsSheet() {
-  const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-ps="close" aria-label="Close">${ic.down}</button><span class="label">Your listening</span><span style="width:40px"></span></div><div id="ps-daily" class="daily"></div><div class="section-label"><span class="label">Listening</span></div><div id="ps-body"></div>`, { type: 'full' });
+  const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-ps="close" aria-label="Close">${ic.down}</button><span class="label">Your listening</span><span style="width:40px"></span></div><div id="ps-body"></div>`, { type: 'full' });
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-ps="close"]')) return closeTop();
     const c = e.target.closest('[data-psp]'); if (c) { pStatsPeriod = c.dataset.psp; return drawStats(el); }
     const p = e.target.closest('[data-play-id]'); if (p) return playNow(p.dataset.playId);
   });
-  const drawDaily = () => { el.querySelector('#ps-daily').innerHTML = dailyHTML(); };
-  dayCardEvents(el, drawDaily);
-  drawDaily();
   drawStats(el);
+}
+// Sounds stats: goals, streaks, nights, the journal and time with sounds and subliminals. Opened from the Sounds tab only.
+function soundStatsSheet() {
+  const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-ps="close" aria-label="Close">${ic.down}</button><span class="label">Sounds stats</span><span style="width:40px"></span></div><div id="ps-daily" class="daily"></div><div id="ps-sub"></div>`, { type: 'full' });
+  const drawDaily = () => { el.querySelector('#ps-daily').innerHTML = dailyHTML(); };
+  const drawSub = () => {
+    const y = String(new Date().getFullYear());
+    const years = [...new Set(Object.keys((S.history && S.history.days) || {}).map((k) => k.slice(0, 4)))].filter((x) => x !== y).sort().reverse();
+    const chips = [['month', 'This month'], ['lastmonth', 'Last month'], ['year', y], ...years.map((x) => [x, x]), ['all', 'All time']];
+    const [from, to, label] = statsRange(pStatsPeriod);
+    const r = statsFor(from, to, 'sub');
+    const chipRow = `<div class="section-label"><span class="label">Time with sounds</span></div><div class="chips st-chips">${chips.map(([k, l]) => `<button class="chip ${pStatsPeriod === k ? 'on' : ''}" data-psp="${k}">${l}</button>`).join('')}</div>`;
+    el.querySelector('#ps-sub').innerHTML = chipRow + (r.music < 60 ? `<p class="hint" style="padding:0 8px 30px">Nothing from sounds or subliminals ${label.toLowerCase() === 'all time' ? 'yet' : 'in ' + esc(label.toLowerCase())}.</p>` : `
+      <div class="wr-hero"><span class="label">${esc(label)}</span><div class="wr-big">${hrs(r.music)}</div><span class="wr-sub">with sounds and subliminals · ${plural(r.tracks.size, 'track')} · ${plural(r.activeDays, 'day')}</span></div>
+      <div class="section-label"><span class="label">By hour</span></div><div class="wr-panel">${pDotBars(r.hours, r.hours.map((_, h) => (h % 6 === 0 ? String(h) : '')))}</div>
+      <div class="section-label"><span class="label">Most played</span></div><div class="list" style="padding-bottom:30px">${r.topTracks.map(([id, sec], i) => { const t = byId.get(id); return `<div class="row" data-play-id="${id}"><span class="wr-n">${i + 1}</span>${trackCover(t, 'xs')}<div class="t-text"><div class="t-title">${esc(shownTitle(t))}</div><div class="t-artist">${t.goal ? `goal ${t.goal} a day` : esc(t.genre || 'Sound')}</div></div><span class="wr-t">${hrs(sec)}</span></div>`; }).join('')}</div>`);
+  };
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-ps="close"]')) return closeTop();
+    const c = e.target.closest('[data-psp]'); if (c) { pStatsPeriod = c.dataset.psp; return drawSub(); }
+    const p = e.target.closest('[data-play-id]'); if (p) return playNow(p.dataset.playId);
+  });
+  dayCardEvents(el, drawDaily);
+  drawDaily(); drawSub();
 }
 function drawStats(el) {
   const y = String(new Date().getFullYear());
@@ -2801,7 +2839,7 @@ function drawStats(el) {
   const months = [];
   if (pStatsPeriod === 'year' || /^\d{4}$/.test(pStatsPeriod)) { const yy = /^\d{4}$/.test(pStatsPeriod) ? +pStatsPeriod : +y; for (let m = 0; m < 12; m++) months.push([r.months.get(`${yy}-${String(m + 1).padStart(2, '0')}`) || 0, 'JFMAMJJASOND'[m]]); }
   el.querySelector('#ps-body').innerHTML = chipRow + `
-    <div class="wr-hero"><span class="label">${esc(label)}</span><div class="wr-big">${hrs(r.music)}</div><span class="wr-sub">of music${r.sound > 60 ? ` · ${hrs(r.sound)} of sounds` : ''} · ${plural(r.tracks.size, 'song')} · ${plural(r.activeDays, 'day')}</span></div>
+    <div class="wr-hero"><span class="label">${esc(label)}</span><div class="wr-big">${hrs(r.music)}</div><span class="wr-sub">of music · ${plural(r.tracks.size, 'song')} · ${plural(r.activeDays, 'day')}</span></div>
     <div class="wr-two">
       ${top ? `<div class="wr-card" data-play-id="${top.id}">${trackCover(top)}<span class="label">Top song</span><b>${esc(top.title)}</b><span>${hrs(r.topTracks[0][1])}</span></div>` : ''}
       ${r.topArtists[0] ? `<div class="wr-card"><span class="label">Top artist</span><b class="dot">${esc(r.topArtists[0][0])}</b><span>${hrs(r.topArtists[0][1])}</span><span class="label" style="margin-top:10px">Busiest hour</span><b class="dot">${String(r.peakHour).padStart(2, '0')}:00</b></div>` : ''}
@@ -4870,6 +4908,7 @@ $('#main').addEventListener('click', async (e) => {
     case 'amb': return ambSheet();
     case 'storage': return storageSheet();
     case 'stats': return statsSheet();
+    case 'sound-stats': return soundStatsSheet();
     case 'backup': return backupSheet();
     case 'q-shuffle': return shuffleUpcoming();
     case 'q-clear-up': return clearUpcoming();
