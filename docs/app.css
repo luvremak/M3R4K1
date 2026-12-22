@@ -745,3 +745,7 @@ select.select { background: var(--tile); border: none; border-radius: 999px; pad
 .jr-mood { font-family: var(--mono); font-size: 10.5px; color: var(--accent); text-transform: uppercase; letter-spacing: .08em; }
 .jr-entry p { margin: 6px 0 0; color: var(--text-2); font-size: 13.5px; white-space: pre-wrap; }
 #tabs .tab span { white-space: nowrap; }
+
+/* unify covers */
+.unify-check { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 14px; padding: 12px 14px; background: var(--tile); border-radius: 18px; font-size: 14px; line-height: 1.4; }
+.unify-check input { margin-top: 3px; flex: none; width: 18px; height: 18px; accent-color: var(--accent); }

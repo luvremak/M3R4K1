@@ -29,6 +29,9 @@ A dot-matrix music player for the music you actually own, on **Windows**, **Linu
 - **Sounds stats** (a button on the Sounds page) has your streak, a calendar, the last 14 nights, time with sounds and subliminals, and your journal. The main Stats page is music only and never shows any of it
 - **Calendar and journal:** each day shows whether you hit your goals, had a night session or wrote something. Rate how you feel (1–5) and write a note. It all stays on the device and is never sent anywhere, not even to your own devices
 
+**Unify covers**
+- In an album, *Unify covers* (album page on the computer, or the checkbox in Edit album on both apps) makes every song use the album cover. The songs' own covers are deleted. Nothing changes unless you choose it
+
 **Discreet mode** (new in 2.4)
 - Give a song a **code name** in Edit details. With Discreet mode on (for sounds only or everything), M3R4K1 shows the code name, and the real title, artist and cover stay out of the window title, the taskbar, your lock screen and system media controls
 - You can also hide **Sounds** from the sidebar (or the phone's tab bar)

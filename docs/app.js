@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.4.3';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -2286,6 +2286,21 @@ function playlistPicker(ids) {
     ...S.playlists.filter((pl) => !pl.smart).map((pl) => ({ label: pl.name, icon: ic.playlist, act: () => addToPlaylist(pl.id, ids) })),
   ]);
 }
+// "Unify covers": every song in the album drops its own cover and shows the album's. Only when you ask for it.
+const ownCovers = (al) => (al.items || []).filter((id) => coverURLs.has(id)).length;
+async function unifyCovers(al) {
+  if (!coverURLs.has('al:' + al.id)) { // no album cover yet: keep the one the album already shows
+    const first = al.items.find((id) => coverURLs.has(id));
+    const b = first && (await DB.get('covers', first));
+    if (!b) return 0;
+    await DB.put('covers', b, 'al:' + al.id);
+    coverURLs.set('al:' + al.id, URL.createObjectURL(b));
+    al.coverKey = `phone-${Date.now()}`;
+  }
+  let n = 0;
+  for (const id of al.items) { const t = byId.get(id); if (!t || !coverURLs.has(id)) continue; await setCover(id, null); t.coverKey = null; n++; }
+  return n;
+}
 function albumSheet(aid, { draft = null, addIds = [] } = {}) {
   const existing = aid ? albumsById.get(aid) : null;
   const base = existing || draft || { id: uid(), title: '', artist: '', year: '', genre: '', description: '', items: addIds.slice() };
@@ -2301,6 +2316,7 @@ function albumSheet(aid, { draft = null, addIds = [] } = {}) {
     <div class="field"><label>Genre</label><input data-f="genre" value="${esc(base.genre)}" /></div>
     <div class="field"><label>Description</label><textarea data-f="description" placeholder="Liner notes, the story behind it…">${esc(base.description)}</textarea></div>
     ${!existing && base.items.length ? `<p class="hint" style="margin:0 4px 12px">${plural(base.items.length, 'song')}${draft ? ', in track order' : ''}</p>` : ''}
+    ${ownCovers(base) ? `<label class="unify-check"><input type="checkbox" data-f="unify" /><span><b>Unify covers</b> · every song uses this album cover<br><span class="hint">${plural(ownCovers(base), 'song')} ${ownCovers(base) === 1 ? 'has its' : 'have their'} own now, and ${ownCovers(base) === 1 ? 'it gets' : 'those get'} deleted</span></span></label>` : ''}
     <div class="foot-btns"><button class="btn" data-x="cancel">${draft ? 'Skip' : 'Cancel'}</button><button class="btn primary" data-x="save">${existing ? 'Save' : 'Create album'}</button></div>`,
   { onClose: () => { if (c.url) URL.revokeObjectURL(c.url); if (draft && !saved) toast(`${plural(draft.items.length, 'song')} added without an album`); } });
   const draw = () => { el.querySelector('#ac-slot').innerHTML = coverHTML(preview()); };
@@ -2323,6 +2339,8 @@ function albumSheet(aid, { draft = null, addIds = [] } = {}) {
       }
     }
     if (c.blob !== undefined) { await setCover('al:' + id, c.blob); al.coverKey = c.blob ? `phone-${Date.now()}` : null; }
+    const uni = el.querySelector('[data-f="unify"]');
+    const unified = uni && uni.checked ? await unifyCovers(al) : 0;
     syncAlbumFields(al);
     saved = true;
     saveState();
@@ -2330,7 +2348,7 @@ function albumSheet(aid, { draft = null, addIds = [] } = {}) {
     view.tab = 'library'; view.pl = null; view.ge = null;
     renderTabs();
     if (view.al !== al.id) openDetail('al', al.id); else renderAll();
-    toast(existing ? 'Saved' : `Album "${al.title}" created`);
+    toast(unified ? `Saved · ${plural(unified, 'song')} now use the album cover` : existing ? 'Saved' : `Album "${al.title}" created`);
   };
 }
 function albumPicker(ids) {
