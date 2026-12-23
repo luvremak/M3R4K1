@@ -749,3 +749,16 @@ select.select { background: var(--tile); border: none; border-radius: 999px; pad
 /* unify covers */
 .unify-check { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 14px; padding: 12px 14px; background: var(--tile); border-radius: 18px; font-size: 14px; line-height: 1.4; }
 .unify-check input { margin-top: 3px; flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* storage: phone-size copies */
+.st-shrink { background: var(--tile); border-radius: 26px; padding: 16px 16px 14px; margin: 0 0 10px; }
+.st-save { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 12px; color: var(--text-2); font-size: 13px; }
+.st-save b.dot { font-family: var(--dot); font-weight: var(--dot-wght, 900); font-variation-settings: "ROND" var(--dot-rond, 100); font-size: 32px; line-height: 1; color: var(--accent); white-space: nowrap; }
+.st-q { width: 100%; }
+.st-q button { flex: 1; }
+.st-prog { margin: 4px 0 12px; }
+.st-prog[hidden] { display: none; }
+.st-prog .storage-bar { margin: 6px 0 8px; }
+.st-prow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.st-prow .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.small { height: 34px; padding: 0 14px; font-size: 11px; }

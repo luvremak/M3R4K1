@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '2.4.3';
+const APP_VERSION = '2.5.0';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -34,6 +34,7 @@ const ic = {
   playlist: sv('<path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/>'),
   back: sv('<path d="m15 18-6-6 6-6"/>'),
   fwd: sv('<path d="m9 18 6-6-6-6"/>'),
+  shrink: sv('<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>'),
   target: sv('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>'),
   down: sv('<path d="m6 9 6 6 6-6"/>'),
   up: sv('<path d="m18 15-6-6-6 6"/>'),
@@ -724,7 +725,7 @@ function dockTargets() {
 }
 
 // ---------------------------------------------------------------- state
-const DEFAULT_SETTINGS = { homeMode: 'music', showSounds: true, discreet: 'off', loopSounds: true, theme: 'dark', accent: '#d71921', coverAccent: false, dotStyle: 'bold', repeat: 'off', shuffle: false, sort: 'added', tap: 'playNow', mirror: false, resume: true, groupBy: '', songFilter: '' };
+const DEFAULT_SETTINGS = { homeMode: 'music', showSounds: true, discreet: 'off', shrinkKbps: 128, shrinkNew: false, loopSounds: true, theme: 'dark', accent: '#d71921', coverAccent: false, dotStyle: 'bold', repeat: 'off', shuffle: false, sort: 'added', tap: 'playNow', mirror: false, resume: true, groupBy: '', songFilter: '' };
 const S = { tracks: [], playlists: [], albums: [], tags: [], soundBoard: null, musicBoard: null, queue: [], queueIndex: -1, settings: { ...DEFAULT_SETTINGS }, resume: { time: 0 } };
 let byId = new Map();
 const audioURLs = new Map();
@@ -2869,14 +2870,189 @@ function drawStats(el) {
 }
 
 // ---------------------------------------------------------------- storage
+// ---------------------------------------------------------------- phone-size copies
+// Re-encodes a song as Opus (the format phones and Chrome play natively) right here on this device:
+// decode → WebCodecs AudioEncoder → a small Ogg file. Nothing leaves the device.
+const Shrink = (() => {
+  const RATE = 48000;
+  const CRC = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) { let r = i << 24; for (let j = 0; j < 8; j++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1; CRC[i] = r >>> 0; }
+  const crc32 = (b) => { let c = 0; for (let i = 0; i < b.length; i++) c = ((c << 8) ^ CRC[((c >>> 24) ^ b[i]) & 0xff]) >>> 0; return c >>> 0; };
+  function oggPage(packets, granule, serial, seq, flags) {
+    const lace = [];
+    for (const p of packets) { let n = p.length; while (n >= 255) { lace.push(255); n -= 255; } lace.push(n); }
+    const bodyLen = packets.reduce((a, p) => a + p.length, 0);
+    const out = new Uint8Array(27 + lace.length + bodyLen);
+    const dv = new DataView(out.buffer);
+    out.set([0x4f, 0x67, 0x67, 0x53], 0); out[4] = 0; out[5] = flags;
+    dv.setUint32(6, granule % 0x100000000, true); dv.setUint32(10, Math.floor(granule / 0x100000000), true);
+    dv.setUint32(14, serial, true); dv.setUint32(18, seq, true); out[26] = lace.length;
+    out.set(lace, 27);
+    let o = 27 + lace.length;
+    for (const p of packets) { out.set(p, o); o += p.length; }
+    dv.setUint32(22, crc32(out), true);
+    return out;
+  }
+  const ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+  function opusHead(ch, preskip, inRate) {
+    const b = new Uint8Array(19), dv = new DataView(b.buffer);
+    b.set(ascii('OpusHead')); b[8] = 1; b[9] = ch; dv.setUint16(10, preskip, true); dv.setUint32(12, inRate, true); dv.setInt16(16, 0, true); b[18] = 0;
+    return b;
+  }
+  function opusTags() {
+    const v = ascii('M3R4K1');
+    const b = new Uint8Array(8 + 4 + v.length + 4), dv = new DataView(b.buffer);
+    b.set(ascii('OpusTags')); dv.setUint32(8, v.length, true); b.set(v, 12); dv.setUint32(12 + v.length, 0, true);
+    return b;
+  }
+  let support = null;
+  async function supported(kbps = 128) {
+    if (support !== null) return support;
+    try {
+      support = typeof AudioEncoder !== 'undefined' && typeof AudioData !== 'undefined' && typeof OfflineAudioContext !== 'undefined'
+        && !!(await AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: RATE, numberOfChannels: 2, bitrate: kbps * 1000 })).supported;
+    } catch { support = false; }
+    return support;
+  }
+  // blob → { blob, seconds } (Ogg Opus). onProgress(0..1). signal: { stop: true } to cancel.
+  async function toOpus(blob, { kbps = 128, onProgress, signal } = {}) {
+    const ctx = new OfflineAudioContext(2, 1, RATE);
+    const ab = await ctx.decodeAudioData(await blob.arrayBuffer()); // resampled to 48 kHz
+    const ch = Math.min(2, ab.numberOfChannels), len = ab.length;
+    const packets = [];
+    let preskip = 312, failure = null;
+    const enc = new AudioEncoder({
+      output: (chunk, meta) => {
+        const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d);
+        packets.push({ d, n: chunk.duration ? Math.round((chunk.duration * RATE) / 1e6) : 960 });
+        const desc = meta && meta.decoderConfig && meta.decoderConfig.description;
+        if (desc) { const u = new Uint8Array(desc.buffer ? desc.buffer.slice(desc.byteOffset || 0, (desc.byteOffset || 0) + desc.byteLength) : desc); if (u.length >= 12 && String.fromCharCode(...u.slice(0, 8)) === 'OpusHead') preskip = u[10] | (u[11] << 8); }
+      },
+      error: (e) => { failure = e; },
+    });
+    enc.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: ch, bitrate: kbps * 1000 });
+    const chans = Array.from({ length: ch }, (_, c) => ab.getChannelData(c));
+    const BLOCK = RATE; // one second at a time
+    for (let off = 0; off < len; off += BLOCK) {
+      if (failure) throw failure;
+      if (signal && signal.stop) { enc.close(); throw Object.assign(new Error('stopped'), { stopped: true }); }
+      const n = Math.min(BLOCK, len - off);
+      const data = new Float32Array(n * ch);
+      for (let c = 0; c < ch; c++) data.set(chans[c].subarray(off, off + n), c * n);
+      enc.encode(new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: n, numberOfChannels: ch, timestamp: Math.round((off / RATE) * 1e6), data }));
+      while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 4));
+      if (onProgress && (off / BLOCK) % 10 === 0) { onProgress(off / len); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    await enc.flush();
+    enc.close();
+    if (failure) throw failure;
+    // Ogg pages: the header, the tags, then about a second of audio per page
+    const serial = (Math.random() * 0xffffffff) >>> 0;
+    const pages = [oggPage([opusHead(ch, preskip, ab.sampleRate)], 0, serial, 0, 0x02), oggPage([opusTags()], 0, serial, 1, 0)];
+    let seq = 2, gran = preskip, group = [], laces = 0;
+    const end = preskip + len;
+    for (let i = 0; i < packets.length; i++) {
+      const p = packets[i];
+      const need = Math.floor(p.d.length / 255) + 1;
+      if (group.length && laces + need > 250) { pages.push(oggPage(group, Math.min(gran, end), serial, seq++, 0)); group = []; laces = 0; }
+      group.push(p.d); laces += need; gran += p.n;
+    }
+    pages.push(oggPage(group.length ? group : [new Uint8Array(0)], end, serial, seq, 0x04));
+    if (onProgress) onProgress(1);
+    return { blob: new Blob(pages, { type: 'audio/ogg; codecs=opus' }), seconds: len / RATE };
+  }
+  // what a song would be at this quality, roughly
+  const estimate = (seconds, kbps) => Math.round(((seconds || 0) * kbps * 1000) / 8 * 1.02 + 4000);
+  return { supported, toOpus, estimate };
+})();
+
+const SHRINK_KBPS = [[96, 'Small', 'about 0.7 MB a minute'], [128, 'Phone size', 'about 1 MB a minute'], [160, 'Rich', 'about 1.2 MB a minute']];
+const shrinkKbps = () => S.settings.shrinkKbps || 128;
+// worth shrinking: not already Opus, not already small for its length, and saves at least a fifth
+function shrinkSaving(t, size, kbps = shrinkKbps()) {
+  if (!t || t.shrunk || t.noShrink || !size || !t.duration) return 0;
+  if (/^(opus|ogg|oga)$/i.test(t.format || '')) return 0;
+  const est = Shrink.estimate(t.duration, kbps);
+  return size - est > size * 0.2 ? size - est : 0;
+}
+let shrinkJob = null; // { stop, done, total, saved, title }
+async function shrinkTracks(ids, { quiet = false, onTick } = {}) {
+  if (shrinkJob) { if (!quiet) toast('Already shrinking, give it a moment'); return null; }
+  if (!(await Shrink.supported())) { if (!quiet) toast("This browser can't make phone-size copies", 3200); return null; }
+  const kbps = shrinkKbps();
+  const job = shrinkJob = { stop: false, done: 0, total: ids.length, saved: 0, skipped: 0, title: '' };
+  if (navigator.wakeLock && !quiet) { try { job.lock = await navigator.wakeLock.request('screen'); } catch { /* fine */ } }
+  try {
+    for (const id of ids) {
+      if (job.stop) break;
+      const t = byId.get(id);
+      job.title = t ? shownTitle(t) : '';
+      if (onTick) onTick(job);
+      if (!t || (currentTrack() && currentTrack().id === id && !audio.paused)) { job.skipped++; job.done++; continue; } // never swap the song that's playing
+      try {
+        const orig = await DB.get('audio', id);
+        if (!orig || !shrinkSaving(t, orig.size, kbps)) { job.done++; continue; }
+        const { blob } = await Shrink.toOpus(orig, { kbps, signal: job, onProgress: (f) => { job.part = f; if (onTick) onTick(job); } });
+        if (blob.size >= orig.size * 0.85) { t.noShrink = true; saveTrack(t); job.done++; continue; }
+        await DB.put('audio', blob, id);
+        setAudioURL(id, blob);
+        t.shrunk = { kbps, from: t.format || '', size: orig.size, at: Date.now() };
+        t.format = 'OPUS';
+        saveTrack(t);
+        job.saved += orig.size - blob.size;
+      } catch (err) {
+        if (err && err.stopped) break;
+        const tt = byId.get(id); if (tt) { tt.noShrink = true; saveTrack(tt); } // couldn't decode it: leave it as it is
+        job.skipped++;
+      }
+      job.done++; job.part = 0;
+      if (onTick) onTick(job);
+    }
+  } finally {
+    if (job.lock) job.lock.release().catch(() => {});
+    shrinkJob = null;
+  }
+  if (job.done && (job.saved || !quiet)) toast(job.saved ? `Phone-size copies made · ${fmtBytes(job.saved)} freed` : 'Nothing needed shrinking', 3200);
+  return job;
+}
+// "Shrink new songs automatically": quietly shrink anything that isn't phone size yet
+async function autoShrink() {
+  if (!S.settings.shrinkNew || shrinkJob) return;
+  const sizes = new Map();
+  try { for (const [k, v] of await DB.entries('audio')) sizes.set(k, (v && v.size) || 0); } catch { return; }
+  const ids = S.tracks.filter((t) => shrinkSaving(t, sizes.get(t.id))).map((t) => t.id);
+  if (ids.length) shrinkTracks(ids, { quiet: true });
+}
+
 async function storageSheet() {
-  const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-st="close" aria-label="Close">${ic.down}</button><span class="label">Storage</span><span style="width:40px"></span></div><div id="st-body"><p class="hint" style="padding:20px">Measuring…</p></div>`, { type: 'full' });
+  const el = openLayer(`<div class="layer-head"><button class="icon-btn" data-st="close" aria-label="Close">${ic.down}</button><span class="label">Storage</span><span style="width:40px"></span></div><div id="st-body"><p class="hint" style="padding:20px">Measuring…</p></div>`, { type: 'full', onClose: () => { if (shrinkJob && shrinkJob.ui) shrinkJob.ui = null; } });
+  const tick = (job) => {
+    const box = el.querySelector('#st-prog'); if (!box) return;
+    box.hidden = false;
+    const f = job.total ? (job.done + (job.part || 0)) / job.total : 0;
+    box.querySelector('.db-fill').parentElement.style.setProperty('--fill', `${Math.max(2, f * 100)}%`);
+    box.querySelector('[data-st-ptxt]').textContent = `${Math.min(job.done + 1, job.total)} of ${job.total} · ${job.title}${job.saved ? ` · ${fmtBytes(job.saved)} freed` : ''}`;
+  };
+  const run = async (ids) => {
+    el.querySelectorAll('[data-st="shrink-all"],[data-st-sh],[data-st-alsh]').forEach((b) => (b.disabled = true));
+    await shrinkTracks(ids, { onTick: tick });
+    drawStorage(el);
+  };
   el.addEventListener('click', async (e) => {
     if (e.target.closest('[data-st="close"]')) return closeTop();
     const rm = e.target.closest('[data-st-rm]');
     if (rm) { await deleteTracks([rm.dataset.stRm]); return drawStorage(el); }
+    const arm = e.target.closest('[data-st-alrm]');
+    if (arm) { const al = albumsById.get(arm.dataset.stAlrm); if (al) { await deleteTracks(al.items.slice()); } return drawStorage(el); }
     const flt = e.target.closest('[data-st-f]');
     if (flt) { el.dataset.f = flt.dataset.stF; return drawStorage(el); }
+    const q = e.target.closest('[data-st-q]');
+    if (q) { S.settings.shrinkKbps = +q.dataset.stQ; saveState(); return drawStorage(el); }
+    if (e.target.closest('[data-st="auto"]')) { S.settings.shrinkNew = !S.settings.shrinkNew; saveState(); drawStorage(el); if (S.settings.shrinkNew) toast('New songs will be shrunk to phone size as they arrive', 2600); return; }
+    if (e.target.closest('[data-st="stop"]')) { if (shrinkJob) shrinkJob.stop = true; return; }
+    if (e.target.closest('[data-st="shrink-all"]')) return run(JSON.parse(el.dataset.shrinkable || '[]'));
+    const sh = e.target.closest('[data-st-sh]'); if (sh) return run([sh.dataset.stSh]);
+    const ash = e.target.closest('[data-st-alsh]'); if (ash) { const al = albumsById.get(ash.dataset.stAlsh); if (al) return run(al.items.slice()); }
   });
   drawStorage(el);
 }
@@ -2890,18 +3066,51 @@ async function drawStorage(el) {
   } catch { /* ignore */ }
   let est = {};
   try { est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : {}; } catch { /* ignore */ }
+  const can = await Shrink.supported();
+  const kbps = shrinkKbps();
   const f = el.dataset.f || 'all';
-  const list = S.tracks.filter((t) => (f === 'phone' ? t.source !== 'computer' : f === 'pc' ? t.source === 'computer' : f === 'never' ? !(t.playCount > 0) : true))
-    .map((t) => ({ t, n: sizes.get(t.id) || 0 })).sort((a, b) => b.n - a.n);
+  const old = Date.now() - 90 * 864e5;
+  const lastDay = new Map();
+  for (const k of Object.keys((S.history && S.history.days) || {}).sort()) for (const id of Object.keys(S.history.days[k].s || {})) lastDay.set(id, k);
+  const oldKey = ymd(new Date(old));
+  const notRecent = (t) => (lastDay.get(t.id) || '') < oldKey && (t.addedAt || 0) < old;
+  const cands = S.tracks.map((t) => ({ t, n: sizes.get(t.id) || 0, save: shrinkSaving(t, sizes.get(t.id) || 0, kbps) })).filter((x) => x.save > 0);
+  const saveAll = cands.reduce((a, x) => a + x.save, 0);
+  const onlyHere = cands.filter((x) => x.t.source !== 'computer').length;
+  el.dataset.shrinkable = JSON.stringify(cands.sort((a, b) => b.save - a.save).map((x) => x.t.id));
   const pct = est.quota ? Math.max(2, (est.usage / est.quota) * 100) : 0;
   const chip = (k, l) => `<button class="chip ${f === k ? 'on' : ''}" data-st-f="${k}">${l}</button>`;
+  const status = (t) => (t.source === 'computer' ? 'on computer' : '<span class="only-here">only here</span>');
+  const songRow = ({ t, n }) => { const sv = can ? shrinkSaving(t, n, kbps) : 0;
+    return `<div class="row">${trackCover(t, 'xs')}<div class="t-text"><div class="t-title">${esc(shownTitle(t))}</div><div class="t-artist">${fmtBytes(n)}${t.shrunk ? ' · phone size' : ''} · ${status(t)}${t.playCount ? ` · ${plural(t.playCount, 'play')}` : ''}</div></div>${sv ? `<button class="icon-btn" data-st-sh="${t.id}" aria-label="Shrink to phone size" title="Save about ${fmtBytes(sv)}">${ic.shrink}</button>` : ''}<button class="icon-btn" data-st-rm="${t.id}" aria-label="Remove from phone">${ic.trash}</button></div>`; };
+  let listHTML = '', more = '';
+  if (f === 'albums') {
+    const rows = S.albums.map((al) => { const n = al.items.reduce((a, id) => a + (sizes.get(id) || 0), 0); const sv = can ? al.items.reduce((a, id) => a + shrinkSaving(byId.get(id), sizes.get(id) || 0, kbps), 0) : 0; return { al, n, sv }; }).filter((x) => x.n).sort((a, b) => b.n - a.n);
+    listHTML = rows.slice(0, 60).map(({ al, n, sv }) => `<div class="row">${coverHTML(albumCoverURL(al), 'xs')}<div class="t-text"><div class="t-title">${esc(al.title)}</div><div class="t-artist">${fmtBytes(n)} · ${plural(al.items.length, 'song')}${sv ? ` · could save ${fmtBytes(sv)}` : ''}</div></div>${sv ? `<button class="icon-btn" data-st-alsh="${al.id}" aria-label="Shrink album to phone size">${ic.shrink}</button>` : ''}<button class="icon-btn" data-st-alrm="${al.id}" aria-label="Remove album songs from phone">${ic.trash}</button></div>`).join('');
+  } else {
+    const list = S.tracks.filter((t) => (f === 'phone' ? t.source !== 'computer' : f === 'pc' ? t.source === 'computer' : f === 'never' ? !(t.playCount > 0) : f === 'old' ? notRecent(t) : true))
+      .map((t) => ({ t, n: sizes.get(t.id) || 0 })).sort((a, b) => b.n - a.n);
+    listHTML = list.slice(0, 60).map(songRow).join('');
+    if (list.length > 60) more = `<p class="hint" style="margin:10px 8px">Showing the 60 biggest of ${list.length}.</p>`;
+  }
+  const busy = !!shrinkJob;
   body.innerHTML = `<div class="st-top"><div class="st-big dot">${fmtBytes(est.usage || audioTotal + coverTotal)}</div><span class="label">used${est.quota ? ` of ${fmtBytes(est.quota)} free for M3R4K1` : ''}</span>
       <div class="dotbar accent storage-bar" style="--fill:${pct}%"><div class="db-base"></div><div class="db-fill"></div></div>
       <div class="st-split"><div><b>${fmtBytes(audioTotal)}</b><span class="label">songs & sounds</span></div><div><b>${fmtBytes(coverTotal)}</b><span class="label">covers</span></div><div><b>${S.tracks.length}</b><span class="label">files</span></div></div></div>
-    <p class="hint" style="margin:6px 8px 10px">Songs marked <b>on computer</b> can be sent again any time, so they're safe to remove. Songs <b>only here</b> are lost if you remove them, unless you back up first.</p>
-    <div class="chips st-chips">${chip('all', 'Biggest')}${chip('pc', 'On computer')}${chip('phone', 'Only here')}${chip('never', 'Never played')}</div>
-    <div class="list">${list.slice(0, 60).map(({ t, n }) => `<div class="row">${trackCover(t, 'xs')}<div class="t-text"><div class="t-title">${esc(shownTitle(t))}</div><div class="t-artist">${fmtBytes(n)} · ${t.source === 'computer' ? 'on computer' : '<span class="only-here">only here</span>'}${t.playCount ? ` · ${plural(t.playCount, 'play')}` : ''}</div></div><button class="icon-btn" data-st-rm="${t.id}" aria-label="Remove from phone">${ic.trash}</button></div>`).join('') || '<p class="hint" style="margin:10px">Nothing here.</p>'}</div>
-    ${list.length > 60 ? `<p class="hint" style="margin:10px 8px">Showing the 60 biggest of ${list.length}.</p>` : ''}`;
+    <div class="st-shrink">
+      <div class="dc-head"><span class="label">Phone-size copies</span>${S.tracks.some((t) => t.shrunk) ? `<span class="label">${S.tracks.filter((t) => t.shrunk).length} shrunk</span>` : ''}</div>
+      ${!can ? '<p class="hint" style="margin:0">This browser can\'t make phone-size copies. Chrome, Brave and Vanadium on Android can.</p>' : `
+      <div class="st-save"><b class="dot">${saveAll ? fmtBytes(saveAll) : '0 MB'}</b><span>${saveAll ? `could be freed by shrinking ${plural(cands.length, 'song')}` : 'everything is already phone size'}</span></div>
+      <div class="seg st-q">${SHRINK_KBPS.map(([k, l]) => `<button data-st-q="${k}" class="${kbps === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <p class="hint" style="margin:6px 2px 12px">${esc(SHRINK_KBPS.find((x) => x[0] === kbps)[1])}: ${kbps} kbps Opus, ${esc(SHRINK_KBPS.find((x) => x[0] === kbps)[2])}. Hard to tell apart on earbuds.</p>
+      <div id="st-prog" class="st-prog" ${busy ? '' : 'hidden'}><div class="dotbar accent storage-bar"><div class="db-base"></div><div class="db-fill"></div></div><div class="st-prow"><span class="label" data-st-ptxt>Shrinking…</span><button class="btn small" data-st="stop">Stop</button></div></div>
+      ${saveAll && !busy ? `<button class="btn primary block" data-st="shrink-all">${ic.shrink} Shrink ${plural(cands.length, 'song')}</button>` : ''}
+      <div class="set-row" style="padding:12px 2px 0"><div class="sl"><b>Shrink new songs automatically</b><span>Songs you add or receive get a phone-size copy right after they arrive.</span></div><button class="toggle ${S.settings.shrinkNew ? 'on' : ''}" data-st="auto" aria-label="Shrink new songs automatically"></button></div>
+      <p class="hint" style="margin:10px 2px 0">Songs <b>on computer</b> keep their full-quality original there. ${onlyHere ? `<b>${plural(onlyHere, 'song')}</b> ${onlyHere === 1 ? 'is' : 'are'} only on this phone: shrinking ${onlyHere === 1 ? 'it replaces its' : 'those replaces their'} only copy.` : ''} The song that's playing is skipped.</p>`}
+    </div>
+    <div class="chips st-chips">${chip('all', 'Biggest')}${chip('albums', 'Albums')}${chip('pc', 'On computer')}${chip('phone', 'Only here')}${chip('old', 'Not played in 3 months')}${chip('never', 'Never played')}</div>
+    <div class="list">${listHTML || '<p class="hint" style="margin:10px">Nothing here.</p>'}</div>${more}`;
+  if (shrinkJob) { shrinkJob.ui = el; }
 }
 
 // ---------------------------------------------------------------- backup: the whole phone library as one .m3r4k1 file
@@ -4247,6 +4456,7 @@ function upsertTrack(src, extra = {}) {
   if (src.kind === undefined && t.source === 'computer') delete t.kind;
   t.playCount = Math.max(t.playCount || 0, src.playCount || 0);
   Object.assign(t, extra);
+  if (t.shrunk) t.format = 'OPUS'; // this phone keeps a phone-size copy; the computer still has the original
   saveTrack(t);
   return isNew;
 }
@@ -4286,6 +4496,7 @@ async function runImport(src, opts = {}) {
           await DB.put('audio', blob, j.t.id);
           setAudioURL(j.t.id, blob);
           extra.audioSize = j.t.audioSize;
+          extra.shrunk = null; extra.noShrink = false; // a fresh original arrived
         }
         if (j.needCover) {
           if (j.t.coverKey) await setCover(j.t.id, await src.cover(j.t.id));
@@ -4372,6 +4583,7 @@ async function runImport(src, opts = {}) {
   if (!rx) { toast(`Library received · ${summary}`); return { added, updated, failed }; }
   if (cancelled) { const e = new Error('cancel'); e.kind = 'cancel'; throw e; }
   rx.stage = 'done';
+  setTimeout(autoShrink, 1500);
   rx.headline = `${plural(S.tracks.length, 'song')} on your phone`;
   rx.summary = summary;
   renderRx();
@@ -4529,6 +4741,7 @@ async function importPhoneFiles(files) {
     } catch { toast(`Couldn't store ${f.name}: the phone may be out of space`, 3500); break; }
   }
   for (const t of out) { const pic = t._picture; delete t._picture; t._pic = pic; await saveTrack({ ...t, _pic: undefined }); }
+  if (out.length) setTimeout(autoShrink, 1500);
   return out;
 }
 async function addFromPhone(files, { asSound = false } = {}) {
@@ -5062,6 +5275,7 @@ window.addEventListener('hashchange', handleHash);
     updateMediaSession();
   }
   startP2P();
+  setTimeout(autoShrink, 15000);
   handleHash();
   takeSharedFile();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
