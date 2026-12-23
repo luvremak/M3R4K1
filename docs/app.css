@@ -762,3 +762,9 @@ select.select { background: var(--tile); border: none; border-radius: 999px; pad
 .st-prow { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .st-prow .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn.small { height: 34px; padding: 0 14px; font-size: 11px; }
+
+/* data safety */
+.safety-card { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; background: var(--tile); border: 1.5px solid var(--accent); border-radius: 22px; padding: 14px 16px; margin: 0 0 14px; }
+.safety-card b { grid-column: 1 / -1; font-size: 15px; }
+.safety-card span { font-size: 13px; color: var(--text-2); line-height: 1.45; }
+.safety-card .btn { align-self: end; }

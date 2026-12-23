@@ -29,6 +29,11 @@ A dot-matrix music player for the music you actually own, on **Windows**, **Linu
 - **Sounds stats** (a button on the Sounds page) has your streak, a calendar, the last 14 nights, time with sounds and subliminals, and your journal. The main Stats page is music only and never shows any of it
 - **Calendar and journal:** each day shows whether you hit your goals, had a night session or wrote something. Rate how you feel (1–5) and write a note. It all stays on the device and is never sent anywhere, not even to your own devices
 
+**Your data stays safe** (2.5.2)
+- Every time the phone gets music from the computer over Wi‑Fi, songs that exist only on the phone are copied to the computer first (same song, same playlists). If the phone ever loses its data, getting music from the computer once brings everything back
+- The phone app asks Chrome to protect its storage, and shows a *Protect your music* card on Home until that's granted. Chrome only grants it reliably once M3R4K1 is added to the home screen
+- Receiving, adding and shrinking songs stop before the phone gets so full that Chrome starts deleting saved website data
+
 **Two-way sync** (new in 2.5)
 - Your own devices (added in Friends & devices as *my device*) swap plays, favourites, playlists (new, changed and deleted) and music stats whenever both are on. A phone also syncs every time it gets music from the computer over Wi‑Fi
 - The newest change wins, per song and per playlist. Playlists keep every song even if one device doesn't have some of them

@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '2.5.1';
+const APP_VERSION = '2.5.2';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -860,7 +860,7 @@ function dockTargets() {
 }
 
 // ---------------------------------------------------------------- state
-const DEFAULT_SETTINGS = { homeMode: 'music', showSounds: true, discreet: 'off', shrinkKbps: 128, shrinkNew: false, syncOn: true, syncPrivate: false, loopSounds: true, theme: 'dark', accent: '#d71921', coverAccent: false, dotStyle: 'bold', repeat: 'off', shuffle: false, sort: 'added', tap: 'playNow', mirror: false, resume: true, groupBy: '', songFilter: '' };
+const DEFAULT_SETTINGS = { backupToPc: true, homeMode: 'music', showSounds: true, discreet: 'off', shrinkKbps: 128, shrinkNew: false, syncOn: true, syncPrivate: false, loopSounds: true, theme: 'dark', accent: '#d71921', coverAccent: false, dotStyle: 'bold', repeat: 'off', shuffle: false, sort: 'added', tap: 'playNow', mirror: false, resume: true, groupBy: '', songFilter: '' };
 const S = { tracks: [], playlists: [], albums: [], tags: [], soundBoard: null, musicBoard: null, queue: [], queueIndex: -1, settings: { ...DEFAULT_SETTINGS }, resume: { time: 0 } };
 let byId = new Map();
 const audioURLs = new Map();
@@ -1860,7 +1860,7 @@ function homeView() {
   const music = S.tracks.filter((t) => !isSound(t));
   const h = new Date().getHours();
   const greet = h < 5 ? 'Late night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-  let html = head(greet, 'Home', `${plural(music.length, 'song')} · ${plural(S.albums.length, 'album')}`);
+  let html = head(greet, 'Home', `${plural(music.length, 'song')} · ${plural(S.albums.length, 'album')}`) + safetyBanner();
   if (!music.length) return html + emptyLibrary();
   const favs = music.filter((t) => t.favorite);
   const everything = `<div class="gtile all" data-act="home-everything"><div class="gt-cover">${dotGlyph(NOTE, 'gt-glyph')}</div><div class="gt-name">Everything</div><div class="label">shuffle all</div></div>`
@@ -2238,6 +2238,53 @@ async function refreshStorage() {
     sub.textContent = `${fmtBytes(est.usage || 0)} used of ${fmtBytes(est.quota || 0)} available${persisted ? ' · protected from clean-up' : ''}`;
     if (bar) bar.style.setProperty('--fill', `${est.quota ? Math.max(2, (est.usage / est.quota) * 100) : 0}%`);
   } catch { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- keeping your data safe
+// Android Chrome deletes a website's saved data when the phone runs low on space, unless the site's storage is
+// "persistent". So: ask for that, warn while it isn't granted, and never fill the phone so far that Chrome starts cleaning.
+let storageSafe = null; // true / false once known
+async function protectStorage(ask = true) {
+  if (!navigator.storage || !navigator.storage.persisted) { storageSafe = null; return null; }
+  try {
+    storageSafe = await navigator.storage.persisted();
+    if (!storageSafe && ask && navigator.storage.persist) storageSafe = await navigator.storage.persist();
+  } catch { /* keep what we know */ }
+  return storageSafe;
+}
+const RESERVE = 300 * 1048576; // always leave this much room
+async function roomFor(bytes) {
+  try {
+    const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    if (!est || !est.quota) return true;
+    const reserve = Math.max(RESERVE, est.quota * 0.05);
+    return est.quota - (est.usage || 0) - (bytes || 0) > reserve;
+  } catch { return true; }
+}
+const fullErr = () => Object.assign(new Error('Your phone is almost full. M3R4K1 stopped here so Chrome doesn\'t start deleting saved data. Free some space (Storage page: shrink or remove songs) and try again.'), { kind: 'full' });
+function safetyBanner() {
+  if (storageSafe !== false) return '';
+  const phoneOnly = S.tracks.filter((t) => t.source !== 'computer').length;
+  return `<div class="safety-card"><b>Protect your music</b><span>Chrome can delete M3R4K1's saved songs when your phone runs low on space. To stop that, add M3R4K1 to your home screen (Chrome menu → Add to Home screen / Install app), then tap Protect.${phoneOnly ? ` ${plural(phoneOnly, 'song')} ${phoneOnly === 1 ? 'is' : 'are'} only on this phone: get music from your computer over Wi‑Fi once and ${phoneOnly === 1 ? 'it gets' : 'they get'} a copy there.` : ''}</span><button class="btn small" data-act="protect">Protect</button></div>`;
+}
+// copy songs that exist only on this phone to the computer, so a wiped phone never means lost songs
+async function backupToComputer(src, lib) {
+  if (!src.backup || S.settings.backupToPc === false) return 0;
+  const have = new Set((lib.tracks || []).map((t) => t.id));
+  const todo = S.tracks.filter((t) => t.source !== 'computer' && !have.has(t.id));
+  let n = 0;
+  for (const t of todo) {
+    if (rx && rx.cancel) break;
+    const blob = await DB.get('audio', t.id);
+    if (!blob) continue;
+    rxProgress(n, todo.length, `Copying to your computer · ${shownTitle(t)}`);
+    try {
+      const cover = await DB.get('covers', t.id).catch(() => null);
+      const ok = await src.backup(t, blob, cover);
+      if (ok) { t.source = 'computer'; t.backedUp = Date.now(); saveTrack(t); n++; }
+    } catch (e) { console.warn('backup', e); break; }
+  }
+  return n;
 }
 
 // ---------------------------------------------------------------- sheets
@@ -3131,6 +3178,7 @@ async function shrinkTracks(ids, { quiet = false, onTick } = {}) {
       try {
         const orig = await DB.get('audio', id);
         if (!orig || !shrinkSaving(t, orig.size, kbps)) { job.done++; continue; }
+        if (!(await roomFor(Shrink.estimate(t.duration, kbps) * 2))) { if (!quiet) toast(fullErr().message, 6000); break; }
         const { blob } = await Shrink.toOpus(orig, { kbps, signal: job, onProgress: (f) => { job.part = f; if (onTick) onTick(job); } });
         if (blob.size >= orig.size * 0.85) { t.noShrink = true; saveTrack(t); job.done++; continue; }
         await DB.put('audio', blob, id);
@@ -4461,6 +4509,18 @@ function wifiSource(pair) {
     plcover: async (id) => (await get(`/api/plcover/${id}`)).blob(),
     alcover: async (id) => (await get(`/api/alcover/${id}`)).blob(),
     report: (o) => { fetch(url(`/api/status?${new URLSearchParams(o)}`), opts).catch(() => {}); },
+    async backup(t, blob, cover) {
+      const meta = {}; for (const k of ['title', 'artist', 'album', 'albumArtist', 'year', 'genre', 'duration', 'format', 'kind', 'favorite', 'tags', 'addedAt', 'fp', 'description', 'trackNo']) if (t[k] !== undefined && t[k] !== null) meta[k] = t[k];
+      const q = new URLSearchParams({ id: t.id, m: JSON.stringify(meta) });
+      const send = (o, body, path) => fetchT(url(`${path}?${q}`), { ...o, method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body }, 600000);
+      let r;
+      try { r = await send(opts, blob, '/api/backup'); } catch { r = await send(plain, blob, '/api/backup'); }
+      if (!r.ok) return false;
+      const j = await r.json().catch(() => ({}));
+      if (!j.ok) return !!j.exists;
+      if (cover) { try { await send(opts, cover, '/api/backup-cover'); } catch { /* the song matters more */ } }
+      return true;
+    },
     async sync(packet) {
       const post = (o) => fetchT(url('/api/sync'), { ...o, method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(packet) }, 60000);
       let r;
@@ -4493,6 +4553,12 @@ function bridgeSource(bridgeOrigin) {
     try { opener.postMessage({ type: 'm3-get', rid: id, path, as }, bridgeOrigin); } catch (err) { pending.delete(id); return reject(err); }
     setTimeout(() => { if (pending.has(id)) { pending.delete(id); const e = new Error('timeout'); e.kind = 'timeout'; reject(e); } }, ms);
   });
+  const post = (path, body, ms = 60000) => new Promise((resolve, reject) => {
+    const id = ++rid;
+    pending.set(id, { resolve, reject });
+    try { opener.postMessage({ type: 'm3-post', rid: id, path, body, as: 'json' }, bridgeOrigin); } catch (err) { pending.delete(id); return reject(err); }
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); const e = new Error('timeout'); e.kind = 'timeout'; reject(e); } }, ms);
+  });
   return {
     label: 'Wi-Fi',
     async init() {
@@ -4509,6 +4575,15 @@ function bridgeSource(bridgeOrigin) {
     plcover: (id) => call(`/api/plcover/${id}`),
     alcover: (id) => call(`/api/alcover/${id}`),
     report: (o) => { call(`/api/status?${new URLSearchParams(o)}`, 'json', 10000).catch(() => {}); },
+    async sync(packet) { const j = await post('/api/sync', JSON.stringify(packet), 60000); return j && j.v ? j : null; },
+    async backup(t, blob, cover) {
+      const meta = {}; for (const k of ['title', 'artist', 'album', 'albumArtist', 'year', 'genre', 'duration', 'format', 'kind', 'favorite', 'tags', 'addedAt', 'fp', 'description', 'trackNo']) if (t[k] !== undefined && t[k] !== null) meta[k] = t[k];
+      const q = new URLSearchParams({ id: t.id, m: JSON.stringify(meta) });
+      const r = await post(`/api/backup?${q}`, blob, 600000);
+      if (!r || !r.ok) return !!(r && r.exists);
+      if (cover) { try { await post(`/api/backup-cover?${q}`, cover, 60000); } catch { /* the song matters more */ } }
+      return true;
+    },
     close: () => window.removeEventListener('message', onMsg),
   };
 }
@@ -4636,7 +4711,7 @@ async function runImport(src, opts = {}) {
   const total = jobs.length;
   let done = 0, added = 0, updated = 0, failed = 0;
   rxProgress(0, total, total ? 'Receiving…' : 'Checking…');
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  protectStorage(true);
 
   const worker = async () => {
     while (jobs.length) {
@@ -4645,6 +4720,7 @@ async function runImport(src, opts = {}) {
       try {
         const extra = {};
         if (j.needAudio) {
+          if (!(await roomFor(j.t.audioSize || 0))) throw fullErr();
           const blob = await src.audio(j.t.id);
           await DB.put('audio', blob, j.t.id);
           setAudioURL(j.t.id, blob);
@@ -4659,7 +4735,7 @@ async function runImport(src, opts = {}) {
         if (j.isNew && opts.source) extra.source = opts.source;
         if (upsertTrack(j.t, extra)) added++; else updated++;
       } catch (err) {
-        if (err && (err.kind === 'code' || err.kind === 'gone' || err.kind === 'cancel')) throw err;
+        if (err && (err.kind === 'code' || err.kind === 'gone' || err.kind === 'cancel' || err.kind === 'full')) throw err;
         failed++;
       }
       done++;
@@ -4718,6 +4794,9 @@ async function runImport(src, opts = {}) {
   }
   // the Library layout: the computer's arrangement wins (things only on the phone go to the top)
   if (!opts.partial && lib.musicBoard && Array.isArray(lib.musicBoard.items)) S.musicBoard = { items: lib.musicBoard.items.filter((x) => isSec(x) || byId.has(x) || albumsById.has(x)), secs: lib.musicBoard.secs || {} };
+  // safety copies of phone-only songs go to the computer before anything else, and before anything could be removed
+  let backedUp = 0;
+  if (!(rx && rx.cancel)) { try { backedUp = await backupToComputer(src, lib); } catch (e) { console.warn('backup', e); } }
   let removed = 0;
   if (!opts.partial && S.settings.mirror && !cancelled) {
     const keep = new Set(lib.tracks.map((t) => t.id));
@@ -4731,6 +4810,7 @@ async function runImport(src, opts = {}) {
   if (added) parts.push(`${added} new`);
   if (updated + metaUpdated) parts.push(`${updated + metaUpdated} updated`);
   if (removed) parts.push(`${removed} removed`);
+  if (backedUp) parts.push(`${plural(backedUp, 'phone-only song')} copied to the computer`);
   if (failed) parts.push(`${failed} failed`);
   const summary = parts.length ? parts.join(' · ') : 'already up to date';
   if (!(rx && rx.cancel) && src.sync && S.settings.syncOn !== false) { try { const back = await src.sync(syncPacket()); if (back) afterSync(applySync(back)); } catch (e) { console.warn('sync', e); } }
@@ -4864,12 +4944,13 @@ async function fingerprintFile(f) {
 }
 async function importPhoneFiles(files) {
   const out = [];
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  protectStorage(true);
   const lrcs = new Map();
   for (const f of files) if (/\.lrc$/i.test(f.name) && f.size < 400000) lrcs.set(f.name.replace(/\.lrc$/i, '').toLowerCase(), f);
   for (const f of files) {
     const ext = (f.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '';
     if (!/^(mp3|wav|flac|m4a|aac|ogg|oga|opus)$/i.test(ext) && !/^audio\//.test(f.type)) continue;
+    if (!(await roomFor(f.size))) { toast(fullErr().message, 7000); break; }
     toast(`Adding ${out.length + 1} of ${files.length}…`, 1200);
     const fp = await fingerprintFile(f);
     const dupOf = fp && S.tracks.find((x) => x.fp === fp);
@@ -5293,6 +5374,7 @@ $('#main').addEventListener('click', async (e) => {
     case 'sleep': return sleepSheet();
     case 'amb': return ambSheet();
     case 'storage': return storageSheet();
+    case 'protect': return protectStorage(true).then((ok) => { toast(ok ? 'Protected: Chrome won\'t delete your music to free space' : 'Chrome said no. Add M3R4K1 to your home screen first, then tap Protect again', 4200); renderMain(); });
     case 'sync-now': return syncNowUI();
     case 'stats': return statsSheet();
     case 'sound-stats': return soundStatsSheet();
@@ -5433,6 +5515,7 @@ window.addEventListener('hashchange', handleHash);
     updateMediaSession();
   }
   startP2P();
+  protectStorage(true).then(() => { if (storageSafe === false && view.tab === 'home') renderMain(); });
   syncStamp(true);
   setInterval(() => { if (p2pEnabled() && S.settings.syncOn !== false) P2P.syncAll().catch(() => {}); }, 10 * 60000);
   setTimeout(autoShrink, 15000);
