@@ -189,7 +189,7 @@ const P2P = (() => {
       const a = slot.a = {
         hi: room.makeAction('hi'), offer: room.makeAction('offer'), reply: room.makeAction('reply'),
         prog: room.makeAction('prog'), get: room.makeAction('get', { kind: 'request' }), browse: room.makeAction('browse', { kind: 'request' }),
-        bye: room.makeAction('bye'),
+        bye: room.makeAction('bye'), sync: room.makeAction('sync', { kind: 'request' }),
       };
       const isThem = (userId) => userId === c.userId;
       room.onPeerJoin(({ peerId, userId }) => {
@@ -198,6 +198,8 @@ const P2P = (() => {
         slot.peerId = peerId; c.seen = Date.now(); save();
         a.hi.send({ name: H.deviceName(), code: myCode, turn: c.mine && H.turn ? H.turn() || undefined : undefined }, { target: peerId }).catch(() => {});
         emit('contacts');
+        // my own other device: swap plays, favourites, playlists and stats (the one with the larger code asks, so it happens once)
+        if (c.mine && H.syncPacket && myCode > c.code) setTimeout(() => syncWith(c.code).catch((e) => log('sync failed:', e.kind || e.message || '')), 1500);
       });
       room.onPeerLeave(({ peerId }) => {
         if (slot.peerId !== peerId) return;
@@ -228,6 +230,13 @@ const P2P = (() => {
         sh.touched = Date.now();
         const off = Math.max(0, +m.off || 0), len = Math.min(CHUNK, Math.max(0, +m.len || 0));
         return toBytes(await H.readChunk(m.key, off, len));
+      });
+      // my own other device sends its changes and asks for mine
+      a.sync.onRequest(async (m, { userId }) => {
+        if (!isThem(userId) || !c.mine || !H.syncPacket) throw new Error('denied');
+        const back = await H.syncPacket(c);
+        if (m && m.v) { await H.applySync(m, c); log('synced with', c.name); }
+        return back;
       });
       // my own other device asks what I have
       a.browse.onRequest(async (_m, { userId }) => {
@@ -371,6 +380,22 @@ const P2P = (() => {
     const r = await slot.a.browse.request({}, { target: slot.peerId, timeoutMs: 120000 });
     return r;
   }
+  // swap changes with one of my own devices: I send mine, they answer with theirs
+  async function syncWith(code) {
+    const c = contact(code);
+    if (!c || !c.mine || !H.syncPacket) return null;
+    if (!isOnline(code)) { await kick(code, true); if (!(await waitOnline(code, 15000))) throw err('offline'); }
+    const slot = rooms.get(code);
+    const theirs = await slot.a.sync.request(await H.syncPacket(c), { target: slot.peerId, timeoutMs: 60000 });
+    if (theirs && theirs.v) { await H.applySync(theirs, c); log('synced with', c.name); }
+    return theirs;
+  }
+  async function syncAll() {
+    if (!data) return 0;
+    let n = 0;
+    for (const c of data.contacts) if (c.mine && isOnline(c.code)) { try { await syncWith(c.code); n++; } catch (e) { log('sync failed:', e.kind || e.message || ''); } }
+    return n;
+  }
   // tell the other side I removed them, then forget them
   async function forget(code) {
     const slot = rooms.get(code);
@@ -391,7 +416,7 @@ const P2P = (() => {
   }
 
   return {
-    init, stop, restart, wake, status, add, remove: forget, update, send, browse, receive, rename,
+    init, stop, restart, wake, status, add, remove: forget, update, send, browse, receive, rename, syncWith, syncAll,
     code: () => myCode, codeText: () => fmt(myCode), fmt, norm,
     contacts: () => (data ? data.contacts.map((c) => ({ ...c, secret: undefined, online: isOnline(c.code) })) : []),
     isOnline, ready: () => !!myCode,

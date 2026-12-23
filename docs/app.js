@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.5.1';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -512,7 +512,7 @@ const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0
 // S.history = { days: { 'YYYY-MM-DD': { s: {id: sec}, h: [24 sec], p: {id: listens} } }, th: {id: [24 sec]}, nights: { 'YYYY-MM-DD' (the morning): { s, t: {id: sec}, loops, first, last } } }
 const NIGHT_FROM = 22, NIGHT_TO = 7; // a night is 22:00 – 07:00, named after its morning
 const nightKeyOf = (d) => { if (d.getHours() >= NIGHT_FROM) { const n = new Date(d); n.setDate(n.getDate() + 1); return ymd(n); } return d.getHours() < NIGHT_TO ? ymd(d) : null; };
-function hist() {
+function histLocal() {
   if (!S.history || typeof S.history !== 'object' || !S.history.days) S.history = { days: {} };
   if (!S.history.th) S.history.th = {};
   if (!S.history.nights) S.history.nights = {};
@@ -530,7 +530,8 @@ function dayHours(day, side) {
 }
 function histAdd(trackId, sec) {
   if (!trackId || !(sec > 0) || sec > 5) return;
-  const d = new Date(), key = ymd(d), hr = d.getHours(), H = hist();
+  const d = new Date(), key = ymd(d), hr = d.getHours(), H = histLocal();
+  histVer++;
   const day = H.days[key] || (H.days[key] = { s: {}, h: new Array(24).fill(0) });
   day.s[trackId] = r1((day.s[trackId] || 0) + sec);
   day.h[hr] = r1((day.h[hr] || 0) + sec);
@@ -546,7 +547,8 @@ function histAdd(trackId, sec) {
 // one full listen (a song that played to its end, or one more loop)
 function histPlay(trackId) {
   if (!trackId) return;
-  const d = new Date(), H = hist();
+  const d = new Date(), H = histLocal();
+  histVer++;
   const day = H.days[ymd(d)] || (H.days[ymd(d)] = { s: {}, h: new Array(24).fill(0) });
   day.p = day.p || {};
   day.p[trackId] = (day.p[trackId] || 0) + 1;
@@ -660,6 +662,139 @@ function journalSet(key, patch) {
   const nx = { ...cur, ...patch, at: Date.now() };
   if (!nx.mood && !(nx.note || '').trim()) delete S.journal[key]; else S.journal[key] = nx;
 }
+// ---------------------------------------------------------------- two-way sync between your own devices
+// What travels between your own devices (never to friends, never to a server): this device's own listening per day,
+// favourites, playlists and the newest change to each. Sounds stats, goals, code names and the journal only when you turn that on.
+const deviceKey = () => { if (!S.settings.deviceKey) S.settings.deviceKey = uid() + uid(); return S.settings.deviceKey; };
+// Notice what changed since the last save and stamp it with the time, so the newest change wins everywhere
+let syncSigs = null;
+const trackSig = (t) => `${t.favorite ? 1 : 0}|${t.goal || 0}|${t.alias || ''}`;
+const plSig = (p) => JSON.stringify([p.name, p.description || '', p.items || [], p.secs || {}, p.smart || null]);
+function syncStamp(reset) {
+  if (!S.syncDel || typeof S.syncDel !== 'object') S.syncDel = {};
+  if (!syncSigs || reset) { syncSigs = { t: new Map(S.tracks.map((t) => [t.id, trackSig(t)])), p: new Map(S.playlists.map((p) => [p.id, plSig(p)])) }; return; }
+  const now = Date.now();
+  for (const t of S.tracks) { const g = trackSig(t); if (syncSigs.t.get(t.id) !== g) { if (syncSigs.t.has(t.id)) { t.syncAt = now; syncDirty(t); } syncSigs.t.set(t.id, g); } }
+  const live = new Set();
+  for (const p of S.playlists) { live.add(p.id); const g = plSig(p); if (syncSigs.p.get(p.id) !== g) { p.updatedAt = now; syncSigs.p.set(p.id, g); } }
+  for (const id of [...syncSigs.p.keys()]) if (!live.has(id)) { S.syncDel[id] = now; syncSigs.p.delete(id); }
+}
+const syncName = () => phoneName();
+const syncDirty = (t) => saveTrack(t);
+function afterSync(r) {
+  if (!r) return;
+  saveState(); renderAll();
+  if (r.favs || r.pls) toast(`Synced with ${r.name}${r.pls ? ` · ${plural(r.pls, 'playlist')} updated` : ''}`, 2600);
+}
+async function syncNowUI() {
+  if (!p2pEnabled() || !P2P.contacts().some((c) => c.mine)) return toast('Add your computer in Friends & devices, or get music over Wi‑Fi: both sync', 3600);
+  toast('Syncing…', 1200);
+  const n = await P2P.syncAll().catch(() => 0);
+  if (!n) toast("Your other devices aren't online right now", 3000); else { toast(`Synced with ${plural(n, 'device')}`); renderMain(); }
+}
+function syncPacket() {
+  syncStamp();
+  const priv = !!S.settings.syncPrivate;
+  const keep = (id) => priv || !isPrivate(byId.get(id));
+  const L = histLocal(), days = {}, th = {};
+  for (const [k, d] of Object.entries(L.days || {})) {
+    const s = {}, p = {};
+    for (const [id, v] of Object.entries(d.s || {})) if (keep(id)) s[id] = v;
+    for (const [id, v] of Object.entries(d.p || {})) if (keep(id)) p[id] = v;
+    if (!Object.keys(s).length && !Object.keys(p).length) continue;
+    days[k] = { s, p, h: priv ? d.h : dayHours(d, 'music') };
+    if (priv && d.hp) days[k].hp = d.hp;
+  }
+  for (const [id, v] of Object.entries(L.th || {})) if (keep(id)) th[id] = v;
+  const tr = {};
+  for (const t of S.tracks) if (t.syncAt && keep(t.id)) tr[t.id] = priv ? [t.favorite ? 1 : 0, t.goal || 0, t.alias || '', t.syncAt] : [t.favorite ? 1 : 0, null, null, t.syncAt];
+  return {
+    v: 1, dev: deviceKey(), name: syncName(), at: Date.now(), priv, days, th, tr,
+    nights: priv ? L.nights || {} : {},
+    pls: S.playlists.map((p) => ({ id: p.id, name: p.name, description: p.description || '', items: p.items || [], secs: p.secs || {}, smart: p.smart || null, createdAt: p.createdAt, updatedAt: p.updatedAt || p.createdAt || 0 })),
+    del: S.syncDel || {},
+    jr: priv ? S.journal || {} : {},
+  };
+}
+// returns a short summary of what changed here
+function applySync(m) {
+  if (!m || m.v !== 1 || !m.dev || m.dev === deviceKey()) return null;
+  syncStamp();
+  S.remote = S.remote && typeof S.remote === 'object' ? S.remote : {};
+  const old = S.remote[m.dev];
+  // their own listening replaces what we had from them (it's theirs, and it only grows)
+  const remotePlays = (r) => { const out = new Map(); for (const d of Object.values((r && r.days) || {})) for (const [id, n] of Object.entries(d.p || {})) out.set(id, (out.get(id) || 0) + n); return out; };
+  const before = remotePlays(old), after = remotePlays(m);
+  S.remote[m.dev] = { name: String(m.name || 'Device').slice(0, 60), at: Date.now(), days: m.days || {}, nights: m.nights || {}, th: m.th || {} };
+  for (const id of new Set([...before.keys(), ...after.keys()])) { const t = byId.get(id); if (!t) continue; const d = (after.get(id) || 0) - (before.get(id) || 0); if (d) { t.playCount = Math.max(0, (t.playCount || 0) + d); syncDirty(t); } }
+  let favs = 0, pls = 0;
+  for (const [id, x] of Object.entries(m.tr || {})) {
+    const t = byId.get(id);
+    if (!t || !Array.isArray(x) || !(x[3] > (t.syncAt || 0))) continue;
+    if (!!t.favorite !== !!x[0]) favs++;
+    t.favorite = !!x[0];
+    if (x[1] !== null && x[1] !== undefined) { if (x[1] > 0) t.goal = x[1]; else delete t.goal; }
+    if (x[2] !== null && x[2] !== undefined) { if (x[2]) t.alias = String(x[2]).slice(0, 80); else delete t.alias; }
+    t.syncAt = x[3];
+    syncDirty(t);
+  }
+  S.syncDel = S.syncDel || {};
+  for (const [id, at] of Object.entries(m.del || {})) {
+    if (!((S.syncDel[id] || 0) >= at)) S.syncDel[id] = at;
+    const i = S.playlists.findIndex((p) => p.id === id);
+    if (i >= 0 && (S.playlists[i].updatedAt || S.playlists[i].createdAt || 0) <= at) { S.playlists.splice(i, 1); pls++; }
+  }
+  for (const p of m.pls || []) {
+    if (!p || !p.id || (S.syncDel[p.id] || 0) >= (p.updatedAt || 0)) continue;
+    const local = S.playlists.find((x) => x.id === p.id);
+    const fields = { name: String(p.name || 'Playlist').slice(0, 120), description: String(p.description || ''), items: Array.isArray(p.items) ? p.items.slice() : [], secs: p.secs || {}, updatedAt: p.updatedAt || 0 };
+    if (p.smart) fields.smart = p.smart; else if (local) delete local.smart;
+    if (!local) { S.playlists.push({ id: p.id, cover: null, createdAt: p.createdAt || Date.now(), ...fields }); pls++; }
+    else if ((p.updatedAt || 0) > (local.updatedAt || local.createdAt || 0)) { Object.assign(local, fields); pls++; }
+  }
+  if (m.priv && m.jr && typeof m.jr === 'object') {
+    S.journal = S.journal || {};
+    for (const [k, e] of Object.entries(m.jr)) if (e && (e.at || 0) > ((S.journal[k] || {}).at || 0)) S.journal[k] = e;
+  }
+  histVer++;
+  syncStamp(true);
+  return { favs, pls, name: S.remote[m.dev].name };
+}
+// listening from all your devices, added up (only built when there's another device's data)
+let histVer = 0, histMerged = null, histMergedVer = -1;
+function hist() {
+  const L = histLocal();
+  const R = S.remote && typeof S.remote === 'object' ? Object.values(S.remote) : [];
+  if (!R.length) return L;
+  if (histMerged && histMergedVer === histVer) return histMerged;
+  const M = { days: {}, nights: {}, th: {} };
+  const z = () => new Array(24).fill(0);
+  const addDay = (k, d) => {
+    const m = M.days[k] || (M.days[k] = { s: {}, p: {}, h: z(), hp: z() });
+    for (const [id, v] of Object.entries(d.s || {})) m.s[id] = r1((m.s[id] || 0) + v);
+    for (const [id, v] of Object.entries(d.p || {})) m.p[id] = (m.p[id] || 0) + v;
+    (d.h || []).forEach((v, i) => { m.h[i] = r1(m.h[i] + (v || 0)); });
+    dayHours(d, 'sub').forEach((v, i) => { m.hp[i] = r1(m.hp[i] + (v || 0)); });
+  };
+  const addNight = (k, n) => {
+    const m = M.nights[k] || (M.nights[k] = { s: 0, t: {}, loops: 0, first: n.first, last: n.last });
+    m.s = r1(m.s + (n.s || 0)); m.loops += n.loops || 0;
+    for (const [id, v] of Object.entries(n.t || {})) m.t[id] = r1((m.t[id] || 0) + v);
+    m.first = Math.min(m.first || n.first, n.first || m.first); m.last = Math.max(m.last || 0, n.last || 0);
+  };
+  const addTh = (th) => { for (const [id, a] of Object.entries(th || {})) { const m = M.th[id] || (M.th[id] = z()); (a || []).forEach((v, i) => { m[i] = r1(m[i] + (v || 0)); }); } };
+  for (const src of [L, ...R]) {
+    for (const [k, d] of Object.entries(src.days || {})) addDay(k, d);
+    for (const [k, n] of Object.entries(src.nights || {})) addNight(k, n);
+    addTh(src.th);
+  }
+  histMerged = M; histMergedVer = histVer;
+  return M;
+}
+// something arrived from another device as it is there: not a change made here
+const syncSeen = (x) => { if (!syncSigs) return; if (x.items) syncSigs.p.set(x.id, plSig(x)); else syncSigs.t.set(x.id, trackSig(x)); };
+// devices this one has synced with, newest first
+const syncedDevices = () => Object.values(S.remote || {}).sort((a, b) => (b.at || 0) - (a.at || 0));
 const MOODS = ['', 'Low', 'Meh', 'Okay', 'Good', 'Great'];
 // what you listened to that day, for the journal
 function dayListening(key) {
@@ -673,7 +808,7 @@ function dayListening(key) {
 const discreetOn = (t) => { const m = S.settings.discreet || 'off'; return m === 'all' || (m === 'sounds' && t && t.kind === 'sound'); };
 const shownTitle = (t) => (t ? (discreetOn(t) && (t.alias || '').trim() ? t.alias.trim() : t.title) : '');
 function statsFor(fromKey, toKey, side = 'music') {
-  const days = (S.history && S.history.days) || {};
+  const days = hist().days;
   const r = { music: 0, sound: 0, tracks: new Map(), artists: new Map(), albums: new Map(), genres: new Map(), months: new Map(), hours: new Array(24).fill(0), activeDays: 0, firstDay: null };
   const bump = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
   for (const [key, day] of Object.entries(days)) {
@@ -725,7 +860,7 @@ function dockTargets() {
 }
 
 // ---------------------------------------------------------------- state
-const DEFAULT_SETTINGS = { homeMode: 'music', showSounds: true, discreet: 'off', shrinkKbps: 128, shrinkNew: false, loopSounds: true, theme: 'dark', accent: '#d71921', coverAccent: false, dotStyle: 'bold', repeat: 'off', shuffle: false, sort: 'added', tap: 'playNow', mirror: false, resume: true, groupBy: '', songFilter: '' };
+const DEFAULT_SETTINGS = { homeMode: 'music', showSounds: true, discreet: 'off', shrinkKbps: 128, shrinkNew: false, syncOn: true, syncPrivate: false, loopSounds: true, theme: 'dark', accent: '#d71921', coverAccent: false, dotStyle: 'bold', repeat: 'off', shuffle: false, sort: 'added', tap: 'playNow', mirror: false, resume: true, groupBy: '', songFilter: '' };
 const S = { tracks: [], playlists: [], albums: [], tags: [], soundBoard: null, musicBoard: null, queue: [], queueIndex: -1, settings: { ...DEFAULT_SETTINGS }, resume: { time: 0 } };
 let byId = new Map();
 const audioURLs = new Map();
@@ -742,7 +877,8 @@ let saveTimer = null;
 function saveState() { clearTimeout(saveTimer); saveTimer = setTimeout(saveStateNow, 300); }
 function saveStateNow() {
   clearTimeout(saveTimer);
-  return DB.put('kv', { playlists: S.playlists, albums: S.albums, tags: S.tags, soundBoard: S.soundBoard, musicBoard: S.musicBoard, history: S.history, journal: S.journal || {}, queue: S.queue, queueIndex: S.queueIndex, settings: S.settings, resume: { time: audio.currentTime || 0 }, p2p: S.p2p || null }, 'state').catch(() => {});
+  syncStamp();
+  return DB.put('kv', { playlists: S.playlists, albums: S.albums, tags: S.tags, soundBoard: S.soundBoard, musicBoard: S.musicBoard, history: S.history, journal: S.journal || {}, remote: S.remote || {}, syncDel: S.syncDel || {}, queue: S.queue, queueIndex: S.queueIndex, settings: S.settings, resume: { time: audio.currentTime || 0 }, p2p: S.p2p || null }, 'state').catch(() => {});
 }
 const saveTrack = (t) => DB.put('tracks', t).catch(() => {});
 
@@ -1828,7 +1964,7 @@ function dailyHTML() {
     <div class="day-card"><div class="dc-head"><span class="label">Last 14 nights</span>${vals.some((v) => v) ? `<span class="label">${hrs(vals.reduce((a, b) => a + b, 0))}</span>` : ''}</div>
       ${vals.some((v) => v) ? pDotBars(vals, ns.map((n, i) => (i % 3 === 1 ? n.key.slice(8) : ''))) + (ln ? `<div class="nc-big small"><b class="dot">${hrs(ln.sec)}</b><span>${ln.key === key ? 'last night' : 'night before ' + dayName(ln.key).toLowerCase()} · ${plural(ln.loops, 'loop')}</span></div>` : '')
         : '<p class="hint" style="margin:0">When something plays between 22:00 and 07:00, the night shows up here.</p>'}</div>
-    <div class="section-label"><span class="label">Journal · only on this phone</span></div>
+    <div class="section-label"><span class="label">Journal · on your devices only</span></div>
     <div class="day-card"><div class="dc-head"><span class="label">Today · how do you feel?</span></div>
       <div class="moods">${[1, 2, 3, 4, 5].map((n) => `<button class="mood ${j.mood === n ? 'on' : ''}" data-mood="${n}"><b class="dot">${n}</b><span>${MOODS[n]}</span></button>`).join('')}</div>
       <textarea class="jr-note" data-jr="${key}" placeholder="Anything you noticed today: changes, dreams, mood, energy…">${esc(j.note || '')}</textarea></div>
@@ -2078,7 +2214,10 @@ function moreView() {
         <div class="seg" style="margin-top:10px"><button data-discreet="off" class="${(s.discreet || 'off') === 'off' ? 'on' : ''}">Off</button><button data-discreet="sounds" class="${s.discreet === 'sounds' ? 'on' : ''}">Sounds</button><button data-discreet="all" class="${s.discreet === 'all' ? 'on' : ''}">Everything</button></div></div>
       <div class="set-row"><div class="sl"><b>Sounds tab</b><span>Turn off to hide Sounds (ambience, subliminals, loops) from the tab bar. Home never shows them either way. ${s.showSounds === false ? 'You can still open them below.' : ''}</span></div>${tog('showSounds')}</div>
       ${s.showSounds === false ? `<div class="set-row"><div class="sl"><b>Open Sounds</b></div><button class="btn" data-tab-go="sounds">${ic.rain}</button></div>` : ''}
-      <div class="set-row"><div class="sl"><b>Your journal and listening data</b><span>Stats, nights, streaks and your journal stay on this phone. Nothing is sent anywhere, and Friends &amp; devices never shares them.</span></div></div>
+<div class="set-row"><div class="sl"><b>Sync with my devices</b><span>Your own devices (added in Friends &amp; devices) swap plays, favourites, playlists and music stats whenever both are on. Phones also sync when they get music over Wi‑Fi. Nothing goes to a server, and friends never get any of it.</span></div>${tog('syncOn')}</div>
+      <div class="set-row"><div class="sl"><b>Also sync Sounds stats and the journal</b><span>Sounds and subliminal listening, nights, daily goals, code names and your journal. Off unless you turn it on.</span></div>${tog('syncPrivate')}</div>
+      <div class="set-row"><div class="sl"><b>Last synced</b><span>${syncedDevices().length ? syncedDevices().map((d) => `${esc(d.name)} · ${ago(d.at)}`).join(' &nbsp;·&nbsp; ') : 'Not yet. Open M3R4K1 on your other device with Friends &amp; devices on.'}</span></div><button class="btn" data-act="sync-now">${ic.refresh} Sync now</button></div>
+      <div class="set-row"><div class="sl"><b>Your journal and listening data</b><span>Stats, nights, streaks and your journal stay on this phone. They're never sent to a server or to friends, only to your own devices if sync is on.</span></div></div>
     </div>
     <div class="set-group"><h4>Storage</h4>
       <div class="set-row" style="flex-direction:column;align-items:stretch"><div class="sl"><b id="storage-title">${plural(S.tracks.length, 'song')} on this phone</b><span id="storage-sub">Checking space…</span></div>
@@ -2828,7 +2967,7 @@ function soundStatsSheet() {
   const drawDaily = () => { el.querySelector('#ps-daily').innerHTML = dailyHTML(); };
   const drawSub = () => {
     const y = String(new Date().getFullYear());
-    const years = [...new Set(Object.keys((S.history && S.history.days) || {}).map((k) => k.slice(0, 4)))].filter((x) => x !== y).sort().reverse();
+    const years = [...new Set(Object.keys(hist().days).map((k) => k.slice(0, 4)))].filter((x) => x !== y).sort().reverse();
     const chips = [['month', 'This month'], ['lastmonth', 'Last month'], ['year', y], ...years.map((x) => [x, x]), ['all', 'All time']];
     const [from, to, label] = statsRange(pStatsPeriod);
     const r = statsFor(from, to, 'sub');
@@ -2848,7 +2987,7 @@ function soundStatsSheet() {
 }
 function drawStats(el) {
   const y = String(new Date().getFullYear());
-  const years = [...new Set(Object.keys((S.history && S.history.days) || {}).map((k) => k.slice(0, 4)))].filter((x) => x !== y).sort().reverse();
+  const years = [...new Set(Object.keys(hist().days).map((k) => k.slice(0, 4)))].filter((x) => x !== y).sort().reverse();
   const chips = [['month', 'This month'], ['lastmonth', 'Last month'], ['year', y], ...years.map((x) => [x, x]), ['all', 'All time']];
   const [from, to, label] = statsRange(pStatsPeriod);
   const r = statsFor(from, to);
@@ -3071,7 +3210,7 @@ async function drawStorage(el) {
   const f = el.dataset.f || 'all';
   const old = Date.now() - 90 * 864e5;
   const lastDay = new Map();
-  for (const k of Object.keys((S.history && S.history.days) || {}).sort()) for (const id of Object.keys(S.history.days[k].s || {})) lastDay.set(id, k);
+  for (const k of Object.keys(hist().days).sort()) for (const id of Object.keys(hist().days[k].s || {})) lastDay.set(id, k);
   const oldKey = ymd(new Date(old));
   const notRecent = (t) => (lastDay.get(t.id) || '') < oldKey && (t.addedAt || 0) < old;
   const cands = S.tracks.map((t) => ({ t, n: sizes.get(t.id) || 0, save: shrinkSaving(t, sizes.get(t.id) || 0, kbps) })).filter((x) => x.save > 0);
@@ -3755,6 +3894,8 @@ const p2pHost = {
   load: () => S.p2p || {},
   save: (d) => { S.p2p = d; saveState(); },
   deviceName: phoneName,
+  syncPacket: () => (S.settings.syncOn === false ? null : syncPacket()),
+  applySync: (m) => (S.settings.syncOn === false ? null : afterSync(applySync(m))),
   relayUrls: () => (S.settings.p2pRelays && S.settings.p2pRelays.length ? S.settings.p2pRelays : null),
   turn: () => (Array.isArray(S.settings.turn) && S.settings.turn.length ? S.settings.turn : null),
   setTurn: (t) => { S.settings.turn = t; saveState(); },
@@ -4320,6 +4461,14 @@ function wifiSource(pair) {
     plcover: async (id) => (await get(`/api/plcover/${id}`)).blob(),
     alcover: async (id) => (await get(`/api/alcover/${id}`)).blob(),
     report: (o) => { fetch(url(`/api/status?${new URLSearchParams(o)}`), opts).catch(() => {}); },
+    async sync(packet) {
+      const post = (o) => fetchT(url('/api/sync'), { ...o, method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(packet) }, 60000);
+      let r;
+      try { r = await post(opts); } catch { r = await post(plain); }
+      if (!r.ok) return null;
+      const j = await r.json();
+      return j && j.v ? j : null;
+    },
   };
 }
 // The page your computer serves (opened by the phone's camera) passes files to this tab with postMessage.
@@ -4452,7 +4601,10 @@ function upsertTrack(src, extra = {}) {
   let t = byId.get(src.id);
   const isNew = !t;
   if (isNew) { t = { id: src.id, playCount: 0, source: 'computer' }; S.tracks.push(t); byId.set(t.id, t); }
+  const keepMine = !isNew && (t.syncAt || 0) > (src.syncAt || 0); // favourite changed here more recently
+  const fav = t.favorite;
   for (const k of META_FIELDS) if (src[k] !== undefined) t[k] = src[k];
+  if (keepMine) t.favorite = fav; else { if (src.syncAt) t.syncAt = src.syncAt; syncSeen(t); }
   if (src.kind === undefined && t.source === 'computer') delete t.kind;
   t.playCount = Math.max(t.playCount || 0, src.playCount || 0);
   Object.assign(t, extra);
@@ -4462,6 +4614,7 @@ function upsertTrack(src, extra = {}) {
 }
 
 async function runImport(src, opts = {}) {
+  syncStamp(); // note changes made here first, so the computer's copy doesn't overwrite them
   if (!rx) openReceive();
   rx.stage = 'syncing'; rx.cancel = false; rx.sourceLabel = src.label; renderRx();
   const lib = src.library;
@@ -4534,12 +4687,13 @@ async function runImport(src, opts = {}) {
   // playlists: the computer's version wins; playlists made on the phone stay
   for (const p of lib.playlists || []) {
     let local = S.playlists.find((x) => x.id === p.id);
-    const items = (p.items || []).filter((id) => isSec(id) || byId.has(id));
-    const more = { secs: p.secs || {}, added: (p.added || []).filter((id) => byId.has(id)) };
+    // keep every song in the list, also ones not on this phone, so syncing never drops them on the computer
+    const items = (p.items || []).slice();
+    const more = { secs: p.secs || {}, added: (p.added || []).filter((id) => byId.has(id)), updatedAt: p.updatedAt || 0 };
+    const mineNewer = local && S.settings.syncOn !== false && (local.updatedAt || 0) > (p.updatedAt || 0); // changed here since: sync sends it over
     if (!local) { local = { id: p.id, name: p.name, description: p.description || '', items, ...more, createdAt: p.createdAt || Date.now(), source: opts.source || 'computer' }; S.playlists.push(local); }
-    else Object.assign(local, { name: p.name, description: p.description || '', items, ...more });
-    if (p.smart) local.smart = p.smart; else delete local.smart;
-    delete local.undo;
+    else if (!mineNewer) Object.assign(local, { name: p.name, description: p.description || '', items, ...more });
+    if (!mineNewer) { if (p.smart) local.smart = p.smart; else delete local.smart; delete local.undo; syncSeen(local); }
     const want = p.coverKey || null;
     if (want !== (local.coverKey || null)) {
       try { if (want) await setCover('pl:' + p.id, await src.plcover(p.id)); else await setCover('pl:' + p.id, null); local.coverKey = want; } catch { /* keep old cover */ }
@@ -4579,6 +4733,7 @@ async function runImport(src, opts = {}) {
   if (removed) parts.push(`${removed} removed`);
   if (failed) parts.push(`${failed} failed`);
   const summary = parts.length ? parts.join(' · ') : 'already up to date';
+  if (!(rx && rx.cancel) && src.sync && S.settings.syncOn !== false) { try { const back = await src.sync(syncPacket()); if (back) afterSync(applySync(back)); } catch (e) { console.warn('sync', e); } }
   src.report({ state: 'done', summary });
   if (!rx) { toast(`Library received · ${summary}`); return { added, updated, failed }; }
   if (cancelled) { const e = new Error('cancel'); e.kind = 'cancel'; throw e; }
@@ -5138,6 +5293,7 @@ $('#main').addEventListener('click', async (e) => {
     case 'sleep': return sleepSheet();
     case 'amb': return ambSheet();
     case 'storage': return storageSheet();
+    case 'sync-now': return syncNowUI();
     case 'stats': return statsSheet();
     case 'sound-stats': return soundStatsSheet();
     case 'backup': return backupSheet();
@@ -5251,6 +5407,8 @@ window.addEventListener('hashchange', handleHash);
     S.musicBoard = state.musicBoard || null;
     S.history = state.history && state.history.days ? state.history : { days: {} };
     S.journal = state.journal && typeof state.journal === 'object' ? state.journal : {};
+    S.remote = state.remote && typeof state.remote === 'object' ? state.remote : {};
+    S.syncDel = state.syncDel && typeof state.syncDel === 'object' ? state.syncDel : {};
     S.queue = state.queue || [];
     S.queueIndex = Number.isInteger(state.queueIndex) ? state.queueIndex : -1;
     S.settings = { ...DEFAULT_SETTINGS, ...(state.settings || {}) };
@@ -5275,6 +5433,8 @@ window.addEventListener('hashchange', handleHash);
     updateMediaSession();
   }
   startP2P();
+  syncStamp(true);
+  setInterval(() => { if (p2pEnabled() && S.settings.syncOn !== false) P2P.syncAll().catch(() => {}); }, 10 * 60000);
   setTimeout(autoShrink, 15000);
   handleHash();
   takeSharedFile();
