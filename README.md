@@ -35,6 +35,7 @@ A dot-matrix music player for the music you actually own, on **Windows**, **Linu
 - Receiving, adding and shrinking songs stop before the phone gets so full that Chrome starts deleting saved website data
 
 **Two-way sync** (new in 2.5)
+- **Pairing is automatic:** the first time your phone gets music from the computer with Send to phone, the two add each other as *my device* (if Friends & devices is on on both). No codes to type. After that they sync on their own whenever both are on
 - Your own devices (added in Friends & devices as *my device*) swap plays, favourites, playlists (new, changed and deleted) and music stats whenever both are on. A phone also syncs every time it gets music from the computer over Wi‑Fi
 - The newest change wins, per song and per playlist. Playlists keep every song even if one device doesn't have some of them
 - Sounds and subliminal stats, nights, daily goals, code names and the journal only sync if you turn on *Also sync Sounds stats and the journal* (off by default)

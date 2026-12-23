@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '2.5.2';
+const APP_VERSION = '2.5.3';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -4813,7 +4813,20 @@ async function runImport(src, opts = {}) {
   if (backedUp) parts.push(`${plural(backedUp, 'phone-only song')} copied to the computer`);
   if (failed) parts.push(`${failed} failed`);
   const summary = parts.length ? parts.join(' · ') : 'already up to date';
-  if (!(rx && rx.cancel) && src.sync && S.settings.syncOn !== false) { try { const back = await src.sync(syncPacket()); if (back) afterSync(applySync(back)); } catch (e) { console.warn('sync', e); } }
+  let paired = false, back = null;
+  if (!(rx && rx.cancel) && src.sync && S.settings.syncOn !== false) {
+    try {
+      const packet = syncPacket();
+      if (p2pReady && P2P.me()) { const me = P2P.me(); packet.pair = { userId: me.userId, name: me.name }; }
+      back = await src.sync(packet);
+      if (back) afterSync(applySync(back));
+      // the computer added this phone as its device: add it back, so they sync on their own from now on
+      if (back && back.pair && back.pair.secret && p2pReady) { const known = P2P.contacts().find((c) => c.userId === back.pair.userId && c.mine && c.secret === back.pair.secret); if (!known) { await P2P.pairDirect(back.pair); paired = true; } }
+    } catch (e) { console.warn('sync', e); }
+  }
+  if (paired) toast('Your phone and computer are now paired: they sync on their own whenever both are on', 4800);
+  else if (back && p2pReady && !back.pair) toast('Synced. To sync without scanning a code, turn on Friends & devices on the computer too', 4800);
+  else if (src.sync && S.settings.syncOn !== false && !p2pReady) toast('Synced. To sync without scanning a code, turn on Friends & devices here and on the computer', 4800);
   src.report({ state: 'done', summary });
   if (!rx) { toast(`Library received · ${summary}`); return { added, updated, failed }; }
   if (cancelled) { const e = new Error('cancel'); e.kind = 'cancel'; throw e; }

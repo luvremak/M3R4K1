@@ -380,6 +380,28 @@ const P2P = (() => {
     const r = await slot.a.browse.request({}, { target: slot.peerId, timeoutMs: 120000 });
     return r;
   }
+  // pair with one of my own devices without codes, when we already trust each other (Send to phone over Wi-Fi)
+  function me() { return ident && myCode ? { userId: ident.userId, code: myCode, name: H.deviceName() } : null; }
+  async function pairDirect({ userId, name, secret }) {
+    if (!data || !ident || !userId || typeof userId !== 'string') return null;
+    const code = await codeOf(userId);
+    if (code === myCode) return null;
+    let c = contact(code);
+    const nm = String(name || (c && c.name) || fmt(code)).slice(0, 60);
+    if (!secret) secret = (c && c.secret) || rid(32);
+    if (c) {
+      const reopen = c.secret !== secret || c.userId !== userId;
+      Object.assign(c, { userId, secret: String(secret), mine: true, name: nm, seen: Date.now() });
+      await save();
+      if (reopen) { await closeContact(code); openContact(c); }
+    } else {
+      c = { code, userId, name: nm, mine: true, secret: String(secret), added: Date.now(), seen: Date.now() };
+      data.contacts.push(c); await save(); openContact(c);
+      log('paired over Wi-Fi with', nm);
+    }
+    emit('contacts');
+    return c;
+  }
   // swap changes with one of my own devices: I send mine, they answer with theirs
   async function syncWith(code) {
     const c = contact(code);
@@ -393,7 +415,8 @@ const P2P = (() => {
   async function syncAll() {
     if (!data) return 0;
     let n = 0;
-    for (const c of data.contacts) if (c.mine && isOnline(c.code)) { try { await syncWith(c.code); n++; } catch (e) { log('sync failed:', e.kind || e.message || ''); } }
+    // also wake the ones that look offline: syncWith knocks and waits a little for them
+    await Promise.all(data.contacts.filter((c) => c.mine).map(async (c) => { try { if (await syncWith(c.code)) n++; } catch (e) { log('sync failed with', c.name, e.kind || e.message || ''); } }));
     return n;
   }
   // tell the other side I removed them, then forget them
@@ -416,7 +439,7 @@ const P2P = (() => {
   }
 
   return {
-    init, stop, restart, wake, status, add, remove: forget, update, send, browse, receive, rename, syncWith, syncAll,
+    init, stop, restart, wake, status, add, remove: forget, update, send, browse, receive, rename, syncWith, syncAll, me, pairDirect,
     code: () => myCode, codeText: () => fmt(myCode), fmt, norm,
     contacts: () => (data ? data.contacts.map((c) => ({ ...c, secret: undefined, online: isOnline(c.code) })) : []),
     isOnline, ready: () => !!myCode,
