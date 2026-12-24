@@ -1,6 +1,6 @@
 /* M3R4K1 phone — meraki blues */
 'use strict';
-const APP_VERSION = '2.5.3';
+const APP_VERSION = '2.5.4';
 
 // ---------------------------------------------------------------- icons
 const sv = (inner, { fill = false, cls = '' } = {}) =>
@@ -128,11 +128,15 @@ const DB = {
       t.onerror = t.onabort = () => reject(t.error);
     });
   },
+  // while the library couldn't be read, nothing may be written: an empty app must never overwrite the real data
+  locked: false,
+  guard() { if (this.locked) return Promise.reject(Object.assign(new Error('Library not loaded'), { kind: 'locked' })); return null; },
   get(store, key) { return this.tx(store, 'readonly', (s) => s.get(key)); },
-  put(store, val, key) { return this.tx(store, 'readwrite', (s) => (key === undefined ? s.put(val) : s.put(val, key))); },
-  del(store, key) { return this.tx(store, 'readwrite', (s) => s.delete(key)); },
+  put(store, val, key) { return this.guard() || this.tx(store, 'readwrite', (s) => (key === undefined ? s.put(val) : s.put(val, key))); },
+  del(store, key) { return this.guard() || this.tx(store, 'readwrite', (s) => s.delete(key)); },
   all(store) { return this.tx(store, 'readonly', (s) => s.getAll()); },
-  clear(store) { return this.tx(store, 'readwrite', (s) => s.clear()); },
+  count(store) { return this.tx(store, 'readonly', (s) => s.count()); },
+  clear(store) { return this.guard() || this.tx(store, 'readwrite', (s) => s.clear()); },
   entries(store) {
     return new Promise((resolve, reject) => {
       const out = [];
@@ -140,7 +144,7 @@ const DB = {
       const req = t.objectStore(store).openCursor();
       req.onsuccess = () => { const c = req.result; if (c) { out.push([c.key, c.value]); c.continue(); } };
       t.oncomplete = () => resolve(out);
-      t.onerror = () => reject(t.error);
+      t.onerror = t.onabort = () => reject(t.error || new Error('aborted'));
     });
   },
 };
@@ -875,12 +879,28 @@ let albumsById = new Map();
 function reindex() { byId = new Map(S.tracks.map((t) => [t.id, t])); albumsById = new Map(S.albums.map((a) => [a.id, a])); tagsChanged(); }
 let saveTimer = null;
 function saveState() { clearTimeout(saveTimer); saveTimer = setTimeout(saveStateNow, 300); }
+let lastPrevDay = '', bootTracks = 0, staleTab = false, wipeOnPurpose = false;
+// Two copies of the app open at once (the home-screen app and a Chrome tab, say): the one that saved last wins.
+// So when another copy saves, this one stops saving and reloads as soon as it can, instead of writing old data back.
+const TAB = Math.random().toString(36).slice(2);
+const tabs = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('m3r4k1-tabs') : null;
+if (tabs) tabs.onmessage = (e) => { if (e.data && e.data.saved && e.data.tab !== TAB) { staleTab = true; if (audio.paused && !layers.length) location.reload(); } };
+document.addEventListener('visibilitychange', () => { if (staleTab && document.visibilityState === 'visible') location.reload(); });
 function saveStateNow() {
   clearTimeout(saveTimer);
+  if (DB.locked || staleTab) return Promise.resolve();
+  if (!S.tracks.length && bootTracks && !wipeOnPurpose) return Promise.resolve(); // never save an empty library over one that had songs
   syncStamp();
+  // once a day, keep the library info as it was aside (a second copy inside the phone, in case something goes wrong)
+  const today = ymd(new Date());
+  if (lastPrevDay !== today && S.tracks.length) {
+    lastPrevDay = today;
+    DB.get('kv', 'state').then((old) => { if (old && (old.playlists || []).length + (old.albums || []).length) return DB.put('kv', { day: today, state: old }, 'state-prev'); }).catch(() => {});
+  }
+  if (tabs) setTimeout(() => tabs.postMessage({ saved: true, tab: TAB }), 0);
   return DB.put('kv', { playlists: S.playlists, albums: S.albums, tags: S.tags, soundBoard: S.soundBoard, musicBoard: S.musicBoard, history: S.history, journal: S.journal || {}, remote: S.remote || {}, syncDel: S.syncDel || {}, queue: S.queue, queueIndex: S.queueIndex, settings: S.settings, resume: { time: audio.currentTime || 0 }, p2p: S.p2p || null }, 'state').catch(() => {});
 }
-const saveTrack = (t) => DB.put('tracks', t).catch(() => {});
+const saveTrack = (t) => (staleTab ? Promise.resolve() : DB.put('tracks', t).catch(() => {}));
 
 function setAudioURL(id, blob) {
   const old = audioURLs.get(id);
@@ -5398,6 +5418,7 @@ $('#main').addEventListener('click', async (e) => {
     case 'install': if (installEvent) { installEvent.prompt(); const r = await installEvent.userChoice.catch(() => null); if (r && r.outcome === 'accepted') installEvent = null; renderMain(); } return;
     case 'wipe': {
       if (!(await confirmSheet('Delete everything?', 'All songs, covers, playlists and settings on this phone will be removed.', 'Delete all'))) return;
+      wipeOnPurpose = true;
       stopAudio();
       for (const st of ['tracks', 'audio', 'covers', 'kv']) await DB.clear(st);
       audioURLs.forEach((u) => URL.revokeObjectURL(u)); audioURLs.clear();
@@ -5490,10 +5511,25 @@ window.addEventListener('hashchange', handleHash);
     $('#main').innerHTML = '<div class="empty"><h3>Storage unavailable</h3><p>This browser is blocking storage (private mode?). Open M3R4K1 in a normal window.</p></div>';
     return;
   }
-  const [tracks, state, audioEntries, coverEntries] = await Promise.all([
-    DB.all('tracks'), DB.get('kv', 'state'), DB.entries('audio'), DB.entries('covers'),
-  ]).catch(() => [[], null, [], []]);
+  // Read the library carefully. A read that fails is NOT an empty library: retry, and if it still fails, open
+  // read-only and change nothing (before this, a failed read showed an empty app and the next save wiped the real data).
+  const tryRead = async (fn, tries = 4) => { for (let i = 0; i < tries; i++) { try { return { ok: true, v: await fn() }; } catch (e) { if (i === tries - 1) return { ok: false, e }; await new Promise((r) => setTimeout(r, 500 * (i + 1))); try { DB.db && DB.db.close(); await DB.open(); } catch { /* next try */ } } } return { ok: false }; };
+  const rTracks = await tryRead(() => DB.all('tracks'));
+  const rState = await tryRead(() => DB.get('kv', 'state'));
+  const rAudio = await tryRead(() => DB.entries('audio'));
+  const rCovers = await tryRead(() => DB.entries('covers'), 2);
+  const tracks = rTracks.ok ? rTracks.v : [], state = rState.ok ? rState.v : null;
+  const audioEntries = rAudio.ok ? rAudio.v : [], coverEntries = rCovers.ok ? rCovers.v : [];
+  if (!rTracks.ok || !rState.ok || !rAudio.ok) {
+    DB.locked = true;
+    console.error('library read failed', rTracks.e || rState.e || rAudio.e);
+  } else if (!state && tracks.length) {
+    // songs but no library info: try the safety copy instead of starting blank
+    const prev = await DB.get('kv', 'state-prev').catch(() => null);
+    if (prev && prev.state) { await DB.put('kv', prev.state, 'state').catch(() => {}); location.reload(); return; }
+  }
   S.tracks = tracks || [];
+  bootTracks = S.tracks.length;
   if (state) {
     S.playlists = state.playlists || [];
     S.albums = state.albums || [];
@@ -5516,9 +5552,13 @@ window.addEventListener('hashchange', handleHash);
   const cur = S.queue[S.queueIndex];
   S.queue = S.queue.filter((q) => byId.has(q.id));
   S.queueIndex = cur ? S.queue.indexOf(cur) : -1;
-  S.playlists.forEach((pl) => { pl.items = (pl.items || []).filter((id) => isSec(id) || byId.has(id)); });
+  // playlists keep songs this phone doesn't have (yet): never trim them here
   S.albums.forEach((al) => { al.items = (al.items || []).filter((id) => byId.has(id)); });
   renderAll();
+  if (DB.locked) {
+    $('#main').innerHTML = `<div class="empty"><h3>Couldn't open your library</h3><p>Chrome didn't hand over M3R4K1's saved songs this time. <b>Nothing was changed or deleted.</b> Close M3R4K1 completely (swipe it away from recent apps) and open it again.</p><button class="btn primary" onclick="location.reload()">Try again</button></div>`;
+    return;
+  }
   const t = currentTrack();
   if (t && audioURLs.has(t.id)) {
     loadedQid = S.queue[S.queueIndex].qid;

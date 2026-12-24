@@ -33,6 +33,9 @@ A dot-matrix music player for the music you actually own, on **Windows**, **Linu
 - Every time the phone gets music from the computer over Wi‑Fi, songs that exist only on the phone are copied to the computer first (same song, same playlists). If the phone ever loses its data, getting music from the computer once brings everything back
 - The phone app asks Chrome to protect its storage, and shows a *Protect your music* card on Home until that's granted. Chrome only grants it reliably once M3R4K1 is added to the home screen
 - Receiving, adding and shrinking songs stop before the phone gets so full that Chrome starts deleting saved website data
+- If Chrome ever fails to hand over the saved library when the app opens, M3R4K1 now opens read-only and changes nothing, instead of starting empty and saving that over your music (the cause of the random wipes in 2.5.3 and earlier)
+- If the app is open twice (home-screen app and a Chrome tab), the older copy stops saving and reloads, so it can't write old data back
+- The phone keeps a second copy of its library info from the day before, and the computer never saves an empty library over a full one
 
 **Two-way sync** (new in 2.5)
 - **Pairing is automatic:** the first time your phone gets music from the computer with Send to phone, the two add each other as *my device* (if Friends & devices is on on both). No codes to type. After that they sync on their own whenever both are on
