@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="M3R4K1 next" />
+  <title>M3R4K1 · new</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="../icons/icon-192.png" />
+  <link rel="stylesheet" href="../app.css" />
+  <link rel="stylesheet" href="next.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <div class="brand"><span class="brand-name">M3R4K1</span><span class="reddot"></span><span class="next-tag">new</span></div>
+      <button class="circ-btn" id="btn-receive" aria-label="Get music from my computer"></button>
+    </header>
+    <main id="main"><div class="empty"><h3>Opening…</h3></div></main>
+    <div id="mini" class="hidden"></div>
+    <nav id="tabs"></nav>
+  </div>
+  <div id="layers"></div>
+  <div id="toast-root"></div>
+  <script src="../vendor/jsQR.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,35 @@
+/* Only what the new app adds on top of the old app's look */
+.next-tag { font-family: var(--mono); font-size: 9.5px; text-transform: uppercase; letter-spacing: .14em; color: var(--text-3); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; margin-left: 8px; align-self: center; }
+#banner { margin: 0 12px 8px; background: var(--tile-2); border-radius: 18px; padding: 10px 8px 10px 16px; display: flex; align-items: center; gap: 10px; font-size: 13px; border-left: 3px solid #ff4d55; }
+#banner b { flex: none; }
+#banner span { flex: 1; min-width: 0; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+#banner[hidden] { display: none; }
+.warn { color: #ff8a8f; }
+.pad { padding: 12px 14px; }
+.home-acts { display: flex; gap: 10px; padding: 4px 4px 8px; flex-wrap: wrap; }
+.mix-card .cover, .pgrid .cover { width: 100%; aspect-ratio: 1; height: auto; border-radius: 18px; }
+.pgrid .mix-card { width: 100%; }
+.lib-seg { margin: 0 4px 12px; }
+.detail-hero { display: flex; gap: 16px; align-items: flex-end; margin: 4px 4px 14px; }
+.detail-hero .cover { width: 132px; height: 132px; border-radius: 22px; }
+.detail-hero .view-title { font-size: 30px; }
+.np-cover-box .cover { width: 100%; aspect-ratio: 1; height: auto; border-radius: 28px; }
+.np-extras { display: flex; gap: 8px; justify-content: center; margin-top: 8px; }
+.sheet-p { margin: 0 4px 16px; line-height: 1.55; color: var(--text-2); }
+.sheet-btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
+.field-in { width: 100%; background: var(--tile-2); border: 1.5px solid transparent; border-radius: 16px; padding: 13px 15px; outline: none; margin: 6px 0 10px; color: var(--text); font-size: 15px; }
+.field-in:focus { border-color: var(--accent); }
+.f-lab { display: block; font-family: var(--mono); font-size: 10.5px; text-transform: uppercase; letter-spacing: .12em; color: var(--text-3); }
+.theme-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 14px; }
+.prob { display: flex; flex-direction: column; gap: 2px; padding: 10px; border-bottom: 1px solid var(--line); }
+.prob span { color: var(--text-2); font-size: 12px; }
+.rx-or { text-align: center; margin: 18px 0 6px; }
+.rx-live { text-align: center; padding: 30px 6px; }
+.rx-count { font-size: 56px; margin: 14px 0; }
+.rx-live .dotbar { margin: 10px 0 14px; }
+.rx-failed { background: var(--tile-2); border-radius: 18px; padding: 14px 16px; margin: 10px 0 16px; }
+.rx-failed ul { margin: 8px 0; padding-left: 18px; }
+.rx-failed li { margin: 4px 0; }
+.rx-done .btn.block { margin-top: 10px; }
+#rx-video { width: 100%; border-radius: 22px; background: #000; }
+.locked p { margin-bottom: 14px; }

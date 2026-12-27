@@ -50,6 +50,7 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return; // never touch transfers
+  if (url.pathname.includes('/next/')) return; // the new app has its own offline copy; don't mix its pages into this one
   e.respondWith((async () => {
     try {
       const ac = new AbortController();
