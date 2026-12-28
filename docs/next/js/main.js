@@ -5,6 +5,7 @@ import { hooks } from './listen.js';
 import * as P from './player.js';
 import { renderAll, wire, toast, setProblem, applyTheme, handleHash, APP_VERSION } from './ui.js';
 import { esc, plural } from './util.js';
+import { initFriends, myName } from './friends.js';
 
 window.__m3next = { S, db, P, version: APP_VERSION }; // for tests and for checking problems by hand
 
@@ -37,13 +38,14 @@ async function boot() {
     } catch (e) { console.warn('copying from the old app failed', e); setProblem("Couldn't read the old app's library. It wasn't changed."); }
     if (!S.tracks.length) await db.put('kv', { fresh: true, at: Date.now() }, 'meta').catch(() => {});
   }
-  hooks.syncName = () => S.settings.deviceName || 'Phone (new app)';
+  hooks.syncName = myName;
   P.setNotify((m) => toast(m, 3200));
   applyTheme();
   wire();
   renderAll();
   P.restore();
   handleHash();
+  initFriends();
   // save what's pending when the app goes to the background (the phone may kill it there)
   document.addEventListener('visibilitychange', () => { if (document.hidden) flushKV(); });
   window.addEventListener('pagehide', () => flushKV());

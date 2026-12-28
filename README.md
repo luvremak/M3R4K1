@@ -29,6 +29,16 @@ A dot-matrix music player for the music you actually own, on **Windows**, **Linu
 - **Sounds stats** (a button on the Sounds page) has your streak, a calendar, the last 14 nights, time with sounds and subliminals, and your journal. The main Stats page is music only and never shows any of it
 - **Calendar and journal:** each day shows whether you hit your goals, had a night session or wrote something. Rate how you feel (1–5) and write a note. It all stays on the device and is never sent anywhere, not even to your own devices
 
+**The new phone app** (in testing at [luvremak.github.io/M3R4K1/next](https://luvremak.github.io/M3R4K1/next/))
+- Rebuilt from scratch next to the old one, which stays as it is until you switch. It brings over your library the first time and plays your songs from the old app's storage, so nothing is copied twice
+- Saves each song, playlist and setting on its own (the old app saved everything as one big record), reads a song's file only when it plays, and opens locked instead of empty if storage can't be read
+- Every downloaded file is size-checked and fetched again if it arrived cut short; songs that didn't arrive are listed by name
+- Friends & devices: a dropped connection pauses a transfer and it carries on when both are back; a send always ends with a clear message
+- Loops, loop rules, the sleep timer and a sound under your music run on the audio itself, so they keep working with the screen off
+
+**Computer 2.5.4**
+- Same improved Friends & devices connection as the new phone app: transfers pause and continue instead of failing when the connection drops, every file is size-checked, and a send can never hang. Works with the old phone app too
+
 **Your data stays safe** (2.5.2)
 - Every time the phone gets music from the computer over Wi‑Fi, songs that exist only on the phone are copied to the computer first (same song, same playlists). If the phone ever loses its data, getting music from the computer once brings everything back
 - The phone app asks Chrome to protect its storage, and shows a *Protect your music* card on Home until that's granted. Chrome only grants it reliably once M3R4K1 is added to the home screen

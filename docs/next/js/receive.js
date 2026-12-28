@@ -132,17 +132,20 @@ async function fetchAudio(src, t) {
       if (t.audioSize && b.size !== t.audioSize) throw new Error(`incomplete (${b.size} of ${t.audioSize} bytes)`);
       return b;
     } catch (e) {
-      if (e.kind === 'code') throw e;
+      if (['code', 'cancel', 'senderclosed', 'gone', 'full', 'locked'].includes(e.kind)) throw e;
       lastErr = e; await sleepMs(800 * (i + 1));
     }
   }
   throw lastErr;
 }
 
-function upsert(src, extra = {}) {
+// other parts of the app can add to the Wi-Fi sync (pairing for Friends & devices)
+export const rxHooks = { syncExtra: null, syncBack: null };
+
+function upsert(src, extra = {}, source = 'computer') {
   let t = byId.get(src.id);
   const isNew = !t;
-  if (isNew) { t = { id: src.id, playCount: 0, source: 'computer' }; S.tracks.push(t); byId.set(t.id, t); }
+  if (isNew) { t = { id: src.id, playCount: 0, source }; S.tracks.push(t); byId.set(t.id, t); }
   const keepMine = !isNew && (t.syncAt || 0) > (src.syncAt || 0); // a favourite changed here more recently
   const fav = t.favorite;
   for (const k of META) if (src[k] !== undefined) t[k] = src[k];
@@ -153,7 +156,9 @@ function upsert(src, extra = {}) {
 }
 
 // the whole receive: returns a summary; onProgress({done, total, title, phase})
-export async function runImport(src, { onProgress = () => {}, signal = {} } = {}) {
+// source: where new songs come from ('computer', 'device' = my other device, 'friend'); partial: only what was sent
+// (never removes anything, no backup or sync)
+export async function runImport(src, { onProgress = () => {}, signal = {}, source = 'computer', partial = false } = {}) {
   syncStamp();
   const lib = src.library;
   if (!lib || !Array.isArray(lib.tracks)) throw new Error('The library from the computer looks empty or damaged.');
@@ -170,7 +175,7 @@ export async function runImport(src, { onProgress = () => {}, signal = {} } = {}
   }
   // songs already here: just their details
   const changed = [];
-  for (const t of metaOnly) { const before = JSON.stringify(META.map((k) => byId.get(t.id)[k])); const r = upsert(t); if (JSON.stringify(META.map((k) => r.t[k])) !== before) { changed.push(r.t); sum.updated++; } }
+  for (const t of metaOnly) { const before = JSON.stringify(META.map((k) => byId.get(t.id)[k])); const r = upsert(t, {}, source); if (JSON.stringify(META.map((k) => r.t[k])) !== before) { changed.push(r.t); sum.updated++; } }
   if (changed.length) await db.putMany('tracks', changed);
   const total = jobs.length;
   let done = 0;
@@ -191,11 +196,11 @@ export async function runImport(src, { onProgress = () => {}, signal = {} } = {}
         if (j.needCover) {
           try { if (j.t.coverKey) await putCover(j.t.id, await src.cover(j.t.id)); else await putCover(j.t.id, null); extra.coverKey = j.t.coverKey || null; } catch { /* the song matters more than its cover */ }
         }
-        const r = upsert(j.t, extra);
+        const r = upsert(j.t, extra, source);
         await saveTrack(r.t); // ...then the song
         if (r.isNew) sum.added++; else sum.updated++;
       } catch (e) {
-        if (e && (e.kind === 'code' || e.kind === 'full' || e.kind === 'locked')) throw e;
+        if (e && ['code', 'full', 'locked', 'cancel', 'senderclosed', 'gone'].includes(e.kind)) throw e;
         sum.failed.push({ title: j.t.title || 'Untitled', why: String((e && e.message) || e) });
       }
       done++;
@@ -252,7 +257,7 @@ export async function runImport(src, { onProgress = () => {}, signal = {} } = {}
     sum.backedUp = n;
   }
   // removing songs the computer no longer has: only with "mirror" on, and never ones that failed just now
-  if (S.settings.mirror) {
+  if (S.settings.mirror && !partial && source === 'computer') {
     const keep = new Set(lib.tracks.map((t) => t.id));
     const gone = S.tracks.filter((t) => t.source === 'computer' && !keep.has(t.id)).map((t) => t.id);
     if (gone.length) { await deleteTracks(gone); sum.removed = gone.length; }
@@ -261,8 +266,11 @@ export async function runImport(src, { onProgress = () => {}, signal = {} } = {}
   if (src.post && S.settings.syncOn !== false) {
     try {
       onProgress({ done: 1, total: 1, title: 'Syncing with your computer…', phase: 'sync' });
-      const r = await src.post('/api/sync', JSON.stringify(syncPacket()));
+      const packet = syncPacket();
+      if (rxHooks.syncExtra) { try { Object.assign(packet, rxHooks.syncExtra()); } catch { /* fine */ } }
+      const r = await src.post('/api/sync', JSON.stringify(packet));
       if (r && r.v) { sum.back = r; await applyAndSave(r); sum.synced = true; }
+      if (r && rxHooks.syncBack) { try { await rxHooks.syncBack(r); } catch (e) { console.warn('pair', e); } }
     } catch (e) { console.warn('sync', e); }
   }
   src.report({ state: 'done', summary: `${sum.added} new · ${sum.updated} updated${sum.failed.length ? ` · ${sum.failed.length} failed` : ''}` });

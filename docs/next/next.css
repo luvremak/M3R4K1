@@ -33,3 +33,11 @@
 .rx-done .btn.block { margin-top: 10px; }
 #rx-video { width: 100%; border-radius: 22px; background: #000; }
 .locked p { margin-bottom: 14px; }
+.scard .s-more { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; }
+.scard .s-more svg { width: 16px; height: 16px; }
+.amb-bar { display: flex; align-items: center; gap: 10px; background: var(--tile); border-radius: 20px; padding: 10px 8px 10px 16px; margin: 0 4px 12px; flex-wrap: wrap; }
+.amb-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.amb-bar input[type=range] { flex-basis: 100%; accent-color: var(--accent); }
+.np-extras { flex-wrap: wrap; }
+.np-extras .pill-btn { max-width: none; }
+.today-row { display: flex; flex-direction: column; gap: 10px; margin: 0 4px 12px; }

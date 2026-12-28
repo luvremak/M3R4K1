@@ -9,7 +9,7 @@ export const DEFAULTS = {
 export const S = {
   tracks: [], playlists: [], albums: [], tags: [],
   settings: { ...DEFAULTS }, queue: [], queueIndex: -1, resume: { time: 0 },
-  history: { days: {}, th: {}, nights: {} }, journal: {}, remote: {}, syncDel: {},
+  history: { days: {}, th: {}, nights: {} }, journal: {}, remote: {}, syncDel: {}, p2p: null,
 };
 export const byId = new Map();
 export const albumsById = new Map();
@@ -25,7 +25,7 @@ export function reindex() {
 }
 
 // ---- loading: every read is retried; if one still fails, the app opens locked (nothing written)
-const KV_KEYS = ['settings', 'queue', 'resume', 'history', 'journal', 'remote', 'syncDel', 'tags', 'meta'];
+const KV_KEYS = ['settings', 'queue', 'resume', 'history', 'journal', 'remote', 'syncDel', 'tags', 'meta', 'p2p'];
 async function tryRead(fn, tries = 4) {
   let last;
   for (let i = 0; i < tries; i++) {
@@ -50,6 +50,7 @@ export async function load() {
   S.journal = kv.journal || {};
   S.remote = kv.remote || {};
   S.syncDel = kv.syncDel || {};
+  S.p2p = kv.p2p || null; // this app's own Friends & devices identity and contacts (never the old app's)
   for (const k of audioKeys) has.audio.add(k);
   for (const k of coverKeys) has.covers.add(k);
   // songs the old app already has: play them from there (nothing copied, nothing doubled)
@@ -151,6 +152,11 @@ export async function coverURL(key) {
   const url = b ? URL.createObjectURL(b) : null;
   coverCache.set(key, url);
   return url;
+}
+export async function coverBlob(key) {
+  if (has.covers.has(key)) { const b = await db.get('covers', key); if (b) return b; }
+  if (has.oldCovers.has(key)) { const b = await oldDb.get('covers', key); if (b) return b; }
+  return null;
 }
 export async function putCover(key, blob) {
   const old = coverCache.get(key); if (old) URL.revokeObjectURL(old);

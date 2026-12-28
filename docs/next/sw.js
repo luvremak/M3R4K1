@@ -2,12 +2,12 @@
    All files of one version are kept together and served together, so a half-updated app
    (new page + old code) can't happen. A new version is fetched in full in the background
    and used from the next start. Music is never here; it's in the app's own storage. */
-const VERSION = '3.0.0-next.1';
+const VERSION = '3.0.0-next.2';
 const CACHE = 'm3next-' + VERSION;
 const FILES = [
   './', 'index.html', 'next.css', 'manifest.webmanifest',
-  'js/main.js', 'js/ui.js', 'js/util.js', 'js/db.js', 'js/store.js', 'js/listen.js', 'js/player.js', 'js/receive.js',
-  '../app.css', '../vendor/jsQR.js',
+  'p2p.js', 'js/main.js', 'js/ui.js', 'js/friends.js', 'js/sounds.js', 'js/util.js', 'js/db.js', 'js/store.js', 'js/listen.js', 'js/player.js', 'js/receive.js',
+  '../app.css', '../vendor/jsQR.js', '../vendor/trystero.js', '../vendor/qr.js',
   '../fonts/doto-latin-ext-full-normal.woff2', '../fonts/doto-latin-full-normal.woff2',
   '../fonts/space-mono-latin-400-normal.woff2', '../fonts/space-mono-latin-700-normal.woff2',
   '../fonts/space-mono-latin-ext-400-normal.woff2', '../fonts/space-mono-latin-ext-700-normal.woff2',

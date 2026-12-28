@@ -21,7 +21,97 @@ export const setNotify = (fn) => { notify = fn; };
 export const currentItem = () => S.queue[S.queueIndex] || null;
 export const currentTrack = () => { const it = currentItem(); return it ? byId.get(it.id) || null : null; };
 export const isFailed = (id) => failed.has(id);
-const loopsHere = (t) => !!t && (S.settings.repeat === 'one' || (t.kind === 'sound' && S.settings.loopSounds !== false));
+// ---- loop rules: forever, N times, or for a while, then stop. Kept by the audio element itself (screen-off safe):
+// the element loops on its own; when the rule is met, its loop is switched off so the last pass ends and it stops.
+const run = { count: 0, startedAt: Date.now(), finishing: false };
+const freshRun = () => { run.count = 0; run.startedAt = Date.now(); run.finishing = false; };
+export const loopRule = () => (S.settings.loopRule && typeof S.settings.loopRule === 'object' ? S.settings.loopRule : { kind: 'forever' });
+export const wantsLoop = (t) => !!t && (S.settings.repeat === 'one' || (t.kind === 'sound' && S.settings.loopSounds !== false));
+const loopsHere = (t) => wantsLoop(t) && !run.finishing && !(sleep && sleep.end === 'track');
+function checkRule() {
+  const t = currentTrack();
+  if (!wantsLoop(t) || run.finishing) return;
+  const r = loopRule();
+  const met = r.kind === 'times' ? run.count >= r.n - 1 : r.kind === 'time' ? Date.now() - run.startedAt >= r.ms : false;
+  if (met) { run.finishing = true; audio.loop = false; emit('loop'); }
+}
+export function loopStatus() {
+  const t = currentTrack();
+  if (!wantsLoop(t)) return '';
+  const r = loopRule();
+  if (r.kind === 'times') return `${Math.min(run.count + 1, r.n)} of ${r.n}`;
+  if (r.kind === 'time') { const m = Math.ceil(Math.max(0, r.ms - (Date.now() - run.startedAt)) / 60000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min left` : `${m} min left`; }
+  return run.count ? `×${run.count + 1}` : 'forever';
+}
+export function setLoopRule(rule) {
+  S.settings.loopRule = rule;
+  const t = currentTrack();
+  if (t && !(t.kind === 'sound' && S.settings.loopSounds !== false)) S.settings.repeat = 'one';
+  freshRun();
+  audio.loop = loopsHere(t);
+  saveKV('settings', 100); emit('state'); emit('loop');
+}
+export function stopLooping() { S.settings.repeat = 'off'; S.settings.loopRule = { kind: 'forever' }; freshRun(); audio.loop = loopsHere(currentTrack()); saveKV('settings', 100); emit('state'); emit('loop'); }
+
+// ---- sleep timer: a time, or the end of this song. Fades out over the last 20 seconds.
+let sleep = null;
+const SLEEP_FADE = 20000;
+export const sleepInfo = () => sleep;
+export const sleepLeft = () => (sleep && sleep.end !== 'track' ? Math.max(0, sleep.end - Date.now()) : 0);
+export function setSleep(what) {
+  sleep = what === 'track' ? { end: 'track' } : { end: Date.now() + what * 60000 };
+  audio.volume = 1; amb.volume = ambVol();
+  audio.loop = loopsHere(currentTrack());
+  emit('sleep');
+}
+export function clearSleep() { sleep = null; audio.volume = 1; amb.volume = ambVol(); audio.loop = loopsHere(currentTrack()); emit('sleep'); }
+function sleepCheck() {
+  if (!sleep || sleep.end === 'track') return;
+  const left = sleepLeft();
+  if (left <= 0) return sleepStop();
+  const f = left < SLEEP_FADE ? left / SLEEP_FADE : 1;
+  audio.volume = f; amb.volume = ambVol() * f;
+}
+function sleepStop() {
+  sleep = null;
+  audio.pause(); amb.pause(); ambWasOn = false;
+  audio.volume = 1; amb.volume = ambVol();
+  audio.loop = loopsHere(currentTrack());
+  notify('Sleep timer · goodnight');
+  emit('sleep'); emit('state');
+}
+setInterval(sleepCheck, 1000); // on screen; with the screen off the audio's own time updates keep it going
+
+// ---- a sound under your music (its own loop and volume)
+export const amb = new Audio();
+amb.loop = true; amb.preload = 'auto';
+let ambId = null, ambURL = null, ambLastT = 0, ambWasOn = false;
+const ambVol = () => (S.settings.ambVol == null ? 0.45 : S.settings.ambVol);
+export const ambCurrent = () => ambId;
+export async function ambPlay(id) {
+  const t = byId.get(id);
+  const blob = t ? await audioBlob(id).catch(() => null) : null;
+  if (!blob) { notify("This sound's file isn't on this phone."); return; }
+  ambStop(true);
+  ambURL = URL.createObjectURL(blob); ambId = id; ambLastT = 0;
+  amb.src = ambURL; amb.loop = true; amb.volume = ambVol();
+  try { await amb.play(); } catch (e) { if (!(e && e.name === 'AbortError')) notify("Couldn't play that sound."); }
+  emit('amb');
+}
+export function ambStop(quiet) { amb.pause(); amb.removeAttribute('src'); try { amb.load(); } catch { /* fine */ } if (ambURL) { URL.revokeObjectURL(ambURL); ambURL = null; } ambId = null; ambWasOn = false; if (!quiet) emit('amb'); }
+export function ambSetVol(v) { S.settings.ambVol = Math.max(0, Math.min(1, v)); amb.volume = ambVol() * (sleep && sleep.end !== 'track' ? Math.min(1, sleepLeft() / SLEEP_FADE) : 1); saveKV('settings', 400); }
+export const ambToggle = async () => { if (!ambId) return; if (amb.paused) { try { await amb.play(); } catch { /* fine */ } } else amb.pause(); emit('amb'); };
+amb.addEventListener('timeupdate', () => {
+  const now = amb.currentTime;
+  if (ambId && !amb.paused) {
+    const d = now - ambLastT;
+    if (d > 0 && d <= 2.5) histAdd(ambId, d);
+    if (now + 1 < ambLastT && ambLastT > (amb.duration || 0) - 2.5) histPlay(ambId);
+  }
+  ambLastT = now;
+  sleepCheck();
+});
+amb.addEventListener('error', () => { if (ambId) { notify("The sound under your music couldn't play."); ambStop(); } });
 
 function saveQueue() { saveKV('queue', 300); }
 
@@ -40,6 +130,7 @@ async function loadAt(i, { autoplay = true, startAt = 0 } = {}) {
   const url = URL.createObjectURL(blob);
   const old = srcURL;
   srcURL = url; loadedQid = it.qid;
+  freshRun();
   audio.loop = loopsHere(t);
   audio.src = url;
   if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
@@ -87,9 +178,14 @@ audio.addEventListener('timeupdate', () => {
     const d = now - lastT;
     if (d > 0 && d <= 2.5) histAdd(t.id, d);
     // the native loop jumped back to the start: one more full listen
-    if (audio.loop && now + 1 < lastT && lastT > (audio.duration || 0) - 2.5) { histPlay(t.id); emit('loop'); }
+    if (audio.loop && now + 1 < lastT && lastT > (audio.duration || 0) - 2.5) {
+      histPlay(t.id); run.count++; emit('loop');
+      if (sleep && sleep.end === 'track') { sleep = null; audio.pause(); try { audio.currentTime = 0; } catch { /* fine */ } amb.pause(); notify('Sleep timer · goodnight'); emit('sleep'); }
+    }
+    checkRule();
   }
   lastT = now;
+  sleepCheck();
   if (S.settings.resume) { S.resume = { time: now, qid: loadedQid }; saveKV('resume', 5000); }
   emit('time');
   if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && isFinite(audio.duration) && audio.duration > 0) {
@@ -97,7 +193,8 @@ audio.addEventListener('timeupdate', () => {
   }
 });
 audio.addEventListener('playing', () => { fails = 0; failed.delete((currentTrack() || {}).id); emit('state'); });
-audio.addEventListener('pause', () => emit('state'));
+audio.addEventListener('pause', () => { if (ambId && !amb.paused && !audio.ended) { amb.pause(); ambWasOn = true; emit('amb'); } emit('state'); });
+audio.addEventListener('play', () => { if (ambId && ambWasOn && amb.paused) { ambWasOn = false; amb.play().catch(() => {}); emit('amb'); } });
 audio.addEventListener('error', onError);
 // a play counts once the song really starts (a broken song never counts)
 let startedQid = null;
@@ -111,6 +208,17 @@ audio.addEventListener('playing', () => {
 audio.addEventListener('ended', () => {
   const t = currentTrack();
   if (t && !counted) { histPlay(t.id); counted = true; }
+  // a loop rule was met: stop here (pressing play starts it over)
+  if (run.finishing) {
+    const n = run.count + 1;
+    freshRun(); audio.loop = loopsHere(t); counted = false;
+    try { audio.currentTime = 0; } catch { /* fine */ }
+    notify(`Looped ${n === 1 ? 'once' : n + ' times'} · stopped`);
+    emit('loopdone'); emit('state');
+    return;
+  }
+  // sleep timer "at the end of this song"
+  if (sleep && sleep.end === 'track') { sleep = null; audio.loop = loopsHere(t); amb.pause(); notify('Sleep timer · goodnight'); emit('sleep'); emit('state'); return; }
   const n = nextIndex(S.queueIndex);
   if (n === -1) { audio.currentTime = 0; emit('state'); return; } // end of the queue
   loadAt(n);
@@ -181,7 +289,7 @@ export async function toggle(force) {
 export function next() { const n = nextIndex(S.queueIndex); if (n === -1) { audio.pause(); audio.currentTime = 0; emit('state'); return; } return loadAt(n); }
 export function prev() { if (audio.currentTime > 3 || S.queueIndex <= 0) { seek(0); return; } return loadAt(S.queueIndex - 1); }
 export function jump(i) { return loadAt(i); }
-export function seek(sec) { if (!isFinite(sec)) return; try { audio.currentTime = Math.max(0, Math.min(sec, (audio.duration || sec) - 0.2)); } catch { /* not loaded yet */ } emit('time'); }
+export function seek(sec) { if (!isFinite(sec)) return; lastT = Math.max(0, sec); try { audio.currentTime = Math.max(0, Math.min(sec, (audio.duration || sec) - 0.2)); } catch { /* not loaded yet */ } emit('time'); }
 export function stop() { audio.pause(); audio.removeAttribute('src'); try { audio.load(); } catch { /* fine */ } loadedQid = null; if (srcURL) { URL.revokeObjectURL(srcURL); srcURL = null; } emit('state'); }
 export function removeAt(i) {
   if (i < 0 || i >= S.queue.length) return;
@@ -199,7 +307,7 @@ export function moveInQueue(from, to) {
   saveQueue(); emit('queue');
 }
 export function clearUpcoming() { S.queue.splice(S.queueIndex + 1); saveQueue(); emit('queue'); }
-export function setRepeat(mode) { S.settings.repeat = mode; audio.loop = loopsHere(currentTrack()); saveKV('settings', 100); emit('state'); }
+export function setRepeat(mode) { S.settings.repeat = mode; if (mode !== 'one') S.settings.loopRule = { kind: 'forever' }; freshRun(); audio.loop = loopsHere(currentTrack()); saveKV('settings', 100); emit('state'); }
 export function setShuffle(on) {
   S.settings.shuffle = on;
   if (on && S.queue.length > S.queueIndex + 2) { const up = S.queue.splice(S.queueIndex + 1); S.queue.push(...shuffleArr(up)); saveQueue(); }
