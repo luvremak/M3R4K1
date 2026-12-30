@@ -127,7 +127,7 @@ function homeView() {
   let html = head(greet, 'Home', `${plural(m.length, 'song')} · ${plural(S.albums.length, 'album')}`);
   const cur = P.currentTrack();
   if (cur && !isSound(cur) && !cur.goal) html += `<div class="section-label"><span class="label">Continue</span></div><div class="list">${rowHTML(cur, S.queueIndex, 'cont')}</div>`;
-  html += `<div class="home-acts"><button class="btn primary" data-act="play-all">${ic.play} Play all</button><button class="btn" data-act="shuffle-all">${ic.shuffle} Shuffle</button></div>`;
+  html += `<div class="home-acts"><button class="btn primary" data-act="play-all">${ic.play} Play all</button><button class="btn" data-act="shuffle-all">${ic.shuffle} Shuffle</button><button class="btn" data-act="music-add">${ic.plus} Add from phone</button></div>`;
   const recentAlbums = S.albums.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 8);
   if (recentAlbums.length) html += `<div class="section-label"><span class="label">Albums</span></div><div class="mix-row">${recentAlbums.map(albumCard).join('')}</div>`;
   if (S.playlists.length) html += `<div class="section-label"><span class="label">Playlists</span></div><div class="mix-row">${S.playlists.slice(0, 10).map(playlistCard).join('')}</div>`;
@@ -136,7 +136,7 @@ function homeView() {
   return html;
 }
 function emptyLibrary() {
-  return `<div class="empty"><div class="e-icon">${glyph(NOTE)}</div><h3>No music yet</h3><p>Get your music from your computer: on the computer open <b>Send to phone</b>, then tap below.</p><button class="btn primary" data-act="receive">${ic.receive} Get music from my computer</button></div>`;
+  return `<div class="empty"><div class="e-icon">${glyph(NOTE)}</div><h3>No music yet</h3><p>Add songs that are already on this phone (Downloads, Music…), or get them from your computer: on the computer open <b>Send to phone</b>.</p><button class="btn primary" data-act="music-add">${ic.plus} Add music from this phone</button><button class="btn" data-act="receive" style="margin-top:10px">${ic.receive} Get music from my computer</button></div>`;
 }
 function albumCard(a) {
   return `<button class="mix-card" data-open-al="${a.id}">${coverBox(albumCoverKey(a), 'card')}<div class="p-name">${esc(a.title || 'Album')}</div><div class="p-sub">${esc(a.artist || plural(a.items.length, 'song'))}</div></button>`;
@@ -244,8 +244,9 @@ function moreView() {
   return head('Settings', 'More', NATIVE ? `M3R4K1 for Android · ${APP_VERSION}` : `M3R4K1 phone · new version ${APP_VERSION}`) + `
     ${NATIVE ? `<div class="set-group"><h4>App</h4>
       <div class="set-row"><div class="sl"><b>Check for a new version</b><span id="upd-sub">Asks GitHub only when you tap. Nothing else ever does.</span></div><button class="btn" data-act="check-update">Check</button></div></div>` : ''}
-    <div class="set-group"><h4>Music from your computer</h4>
+    <div class="set-group"><h4>Getting music</h4>
       <div class="set-row"><div class="sl"><b>Get music from my computer</b><span>On the computer open Send to phone. Then scan its code or type the address it shows.</span></div><button class="btn primary" data-act="receive">${ic.receive}</button></div>
+      <div class="set-row"><div class="sl"><b>Add music from this phone</b><span>Pick songs from Downloads, Music or any folder: tick as many as you like. They're copied into M3R4K1.</span></div><button class="btn primary" data-act="music-add">${ic.plus}</button></div>
       <div class="set-row"><div class="sl"><b>Import a library file</b><span>A .m3r4k1 file from Send to phone → Export library file.</span></div><button class="btn" data-act="import-file">${ic.file}</button></div>
       ${tog('syncOn', 'Sync with my computer', 'Plays, favourites, playlists and music stats are swapped every time you get music. Nothing goes to a server.')}
       ${tog('syncPrivate', 'Also sync Sounds stats and the journal', 'Off unless you turn it on.')}
@@ -587,7 +588,7 @@ export function wire() {
       case 'friends': return openFriends();
       case 'check-update': return checkUpdate();
       case 'sync-now': return syncNow();
-      case 'import-file': { const f = await pickFile('.m3r4k1,application/octet-stream'); if (!f) return; try { await receiveWith(await fileSource(f), null, null); } catch (err) { toast(rxError(err).replace(/<[^>]+>/g, ''), 5000); } return; }
+      case 'import-file': { const f = await pickFile(NATIVE ? '' : '.m3r4k1,application/octet-stream'); if (!f) return; try { await receiveWith(await fileSource(f), null, null); } catch (err) { toast(rxError(err).replace(/<[^>]+>/g, ''), 5000); } return; }
       case 'play-all': return P.playList(music().sort(byTitle).map((t) => t.id), 0);
       case 'shuffle-all': { const ids = music().map((t) => t.id); return P.playList(ids, Math.floor(Math.random() * ids.length), { shuffle: true }); }
       case 'new-playlist': return newPlaylist();

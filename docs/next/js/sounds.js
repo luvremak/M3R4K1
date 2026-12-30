@@ -304,8 +304,13 @@ export function addFromPhone({ asSound = false } = {}) {
     protectStorage();
     let added = 0;
     const bad = [];
-    toast(`Adding ${plural(files.length, asSound ? 'sound' : 'song')}…`, 1500);
+    // a progress sheet, so adding a lot of songs never looks stuck
+    const what = asSound ? 'sound' : 'song';
+    const el = openLayer(`<h2 class="sheet-title">Adding ${plural(files.length, what)}</h2><div class="rx-count dot" id="ad-count" style="font-size:40px;text-align:center">0/${files.length}</div><div class="dotbar accent storage-bar" id="ad-bar"><div class="db-base"></div><div class="db-fill"></div></div><p class="hint" id="ad-title" style="text-align:center;min-height:1.4em"></p><p class="hint" style="text-align:center">Keep M3R4K1 open until it's done.</p>`);
+    let n = 0;
+    const step = (name) => { n++; const c = el.querySelector('#ad-count'); if (c) c.textContent = `${n}/${files.length}`; const b = el.querySelector('#ad-bar'); if (b) b.style.setProperty('--fill', `${(n / files.length) * 100}%`); const t = el.querySelector('#ad-title'); if (t) t.textContent = name; };
     for (const f of files) {
+      step(f.name);
       if (!(await roomFor(f.size))) { toast("Your phone is almost full. Stopped so Chrome doesn't start deleting saved data.", 5000); break; }
       const dur = await probeDuration(f);
       if (dur < 0) { bad.push(f.name); continue; }
@@ -327,6 +332,7 @@ export function addFromPhone({ asSound = false } = {}) {
       } catch { bad.push(f.name); }
     }
     reindex();
+    if (el.isConnected) closeTop();
     renderAll();
     toast(`${added ? `Added ${plural(added, asSound ? 'sound' : 'song')}` : 'Nothing added'}${bad.length ? ` · ${bad.length} couldn't be read` : ''}`, 3500);
   };
