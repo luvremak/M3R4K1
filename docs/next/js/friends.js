@@ -5,6 +5,7 @@ import { S, byId, audioBlob, coverBlob, saveKVNow } from './store.js';
 import { syncPacket } from './listen.js';
 import { runImport, applyAndSave, rxHooks } from './receive.js';
 import { esc, ic, plural, fmtBytes } from './util.js';
+import { NATIVE } from './native.js';
 import { openLayer, closeTop, actionSheet, confirmSheet, promptSheet, toast, renderAll, renderMain, view } from './ui.js';
 
 const P2P = () => window.P2P;
@@ -514,7 +515,7 @@ export function renderFriends() {
     return;
   }
   if (fr.stage === 'me') {
-    const base = location.href.replace(/[?#].*$/, '');
+    const base = NATIVE ? 'https://luvremak.github.io/M3R4K1/next/' : location.href.replace(/[?#].*$/, '');
     let qr = '';
     try { if (window.QRMake && ready) qr = qrDots(window.QRMake(`${base}#add=${P2P().code()}`)); } catch { /* no qr */ }
     body.innerHTML = `<div class="fr-me-big"><span class="label">Your code</span><b class="code-huge">${ready ? esc(P2P().codeText()) : '····-····'}</b>

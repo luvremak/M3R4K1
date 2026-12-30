@@ -2,13 +2,15 @@
 import { $, $$, esc, fmt, fmtLong, fmtBytes, plural, uid, ic, dotGlyph, NOTE, RAIN, EQ, isSound } from './util.js';
 import { S, byId, albumsById, plById, has, hasAudio, saveTrack, savePlaylist, deletePlaylist, saveAlbum, deleteAlbum, saveKV, saveSettings, deleteTracks, coverKeyOf, albumCoverKey, playlistCoverKey, coverURL, cachedCover } from './store.js';
 import { db } from './db.js';
+import { NATIVE, appInfo } from './native.js';
+import { wipeOnPurpose } from './store.js';
 import * as P from './player.js';
 import { shownTitle, syncedDevices } from './listen.js';
 import { parsePair, wifiSource, bridgeSource, fileSource, runImport, protectStorage } from './receive.js';
 import { openFriends, friendsStatus, hasOwnDevices, syncNow, enabled as friendsOn } from './friends.js';
 import { soundsView, soundsClick, soundsInput, trackExtras, loopSheet, sleepSheet, loopLabel, sleepLabel, addFromPhone } from './sounds.js';
 
-export const APP_VERSION = '3.0.0-next.2';
+export const APP_VERSION = '3.0.0-next.3';
 export const view = { tab: 'home', lib: 'songs', open: null };
 let searchQ = '';
 
@@ -239,7 +241,9 @@ function moreView() {
   const s = S.settings;
   const tog = (k, label, sub) => `<div class="set-row"><div class="sl"><b>${label}</b>${sub ? `<span>${sub}</span>` : ''}</div><button class="toggle ${s[k] !== false && s[k] ? 'on' : ''}" data-tog="${k}" aria-label="${esc(label)}"></button></div>`;
   const dev = syncedDevices().filter((d) => d.name !== 'Earlier on this phone');
-  return head('Settings', 'More', `M3R4K1 phone · new version ${APP_VERSION}`) + `
+  return head('Settings', 'More', NATIVE ? `M3R4K1 for Android · ${APP_VERSION}` : `M3R4K1 phone · new version ${APP_VERSION}`) + `
+    ${NATIVE ? `<div class="set-group"><h4>App</h4>
+      <div class="set-row"><div class="sl"><b>Check for a new version</b><span id="upd-sub">Asks GitHub only when you tap. Nothing else ever does.</span></div><button class="btn" data-act="check-update">Check</button></div></div>` : ''}
     <div class="set-group"><h4>Music from your computer</h4>
       <div class="set-row"><div class="sl"><b>Get music from my computer</b><span>On the computer open Send to phone. Then scan its code or type the address it shows.</span></div><button class="btn primary" data-act="receive">${ic.receive}</button></div>
       <div class="set-row"><div class="sl"><b>Import a library file</b><span>A .m3r4k1 file from Send to phone → Export library file.</span></div><button class="btn" data-act="import-file">${ic.file}</button></div>
@@ -269,11 +273,18 @@ function moreView() {
       <div class="set-row"><div class="sl"><b>What went wrong lately</b><span>${db.log.length ? `${plural(db.log.length, 'problem')} since the app opened` : 'Nothing so far'}</span></div>${db.log.length ? `<button class="btn" data-act="problems">Show</button>` : ''}</div>
     </div>
     <div class="set-group"><h4>Danger zone</h4>
-      <div class="set-row"><div class="sl"><b>Delete everything in this new app</b><span>Only this new version's data. The old app and its songs aren't touched.</span></div><button class="btn danger" data-act="wipe">Delete</button></div>
+      <div class="set-row"><div class="sl"><b>Delete everything${NATIVE ? '' : ' in this new app'}</b><span>${NATIVE ? 'Every song, playlist and setting in this app. Your computer keeps its copy.' : "Only this new version's data. The old app and its songs aren't touched."}</span></div><button class="btn danger" data-act="wipe">Delete</button></div>
     </div>`;
 }
 async function fillStorage() {
   const box = $('#st-box'); if (!box) return;
+  if (NATIVE) {
+    const here = S.tracks.filter((t) => has.audio.has(t.id)).length, none = S.tracks.length - here;
+    const bytes = S.tracks.filter((t) => has.audio.has(t.id)).reduce((n, t) => n + (t.audioSize || 0), 0);
+    box.innerHTML = `<div class="set-row"><div class="sl"><b>${plural(here, 'song')} · about ${fmtBytes(bytes)}</b><span>Saved as files inside the app. Android never clears them by itself: only uninstalling M3R4K1 or “Clear storage” in its app settings does.${none ? ` <span class="warn">${none} without their file.</span>` : ''}</span></div></div>
+      <div class="set-row"><div class="sl"><b>Library backup</b><span>Your playlists, favourites and stats are also kept in a file in the app, and come back by themselves if anything goes wrong.</span></div></div>`;
+    return;
+  }
   let est = {};
   try { est = await navigator.storage.estimate(); } catch { /* unknown */ }
   let persisted = null;
@@ -503,7 +514,7 @@ export async function receiveWith(src, el, pair) {
     await src.init();
     body.querySelector('#rx-src').textContent = src.label;
     // so the computer's camera code opens this app next time
-    if (pair && src.post) fetch(`http://${pair.host}/api/phoneurl?k=${pair.token}&u=${encodeURIComponent(location.href.replace(/#.*$/, ''))}`, { targetAddressSpace: 'local' }).catch(() => {});
+    if (pair && src.post && !NATIVE) fetch(`http://${pair.host}/api/phoneurl?k=${pair.token}&u=${encodeURIComponent(location.href.replace(/#.*$/, ''))}`, { targetAddressSpace: 'local' }).catch(() => {});
     const sum = await runImport(src, { signal: rxSignal, onProgress: ({ done, total, title }) => {
       const c = document.getElementById('rx-count'); if (c) c.textContent = total ? `${done}/${total}` : '';
       const b = document.getElementById('rx-bar'); if (b) b.style.setProperty('--fill', `${total ? (done / total) * 100 : 100}%`);
@@ -574,6 +585,7 @@ export function wire() {
       case 'music-add': return addFromPhone({ asSound: false });
       case 'sound-add-more': return addFromPhone({ asSound: true });
       case 'friends': return openFriends();
+      case 'check-update': return checkUpdate();
       case 'sync-now': return syncNow();
       case 'import-file': { const f = await pickFile('.m3r4k1,application/octet-stream'); if (!f) return; try { await receiveWith(await fileSource(f), null, null); } catch (err) { toast(rxError(err).replace(/<[^>]+>/g, ''), 5000); } return; }
       case 'play-all': return P.playList(music().sort(byTitle).map((t) => t.id), 0);
@@ -583,8 +595,8 @@ export function wire() {
       case 'protect': { const ok = await protectStorage(); toast(ok ? 'Protected: Chrome won\'t delete your music to free space' : 'Chrome said no. Add M3R4K1 to your home screen first, then tap Protect again', 4500); return fillStorage(); }
       case 'problems': return openLayer(`<h2 class="sheet-title">What went wrong</h2><div class="act-list">${db.log.slice().reverse().map((l) => `<div class="prob"><b>${esc(l.what)}</b><span>${new Date(l.at).toLocaleTimeString()} · ${esc(l.error)}</span></div>`).join('')}</div>`);
       case 'wipe': {
-        if (!(await confirmSheet('Delete everything in this new app?', 'Songs saved in this version, playlists and settings here are removed. The old app and its songs stay untouched.', 'Delete all', true))) return;
-        P.stop(); db.locked = false; await db.clearAll(); location.reload(); return;
+        if (!(await confirmSheet(NATIVE ? 'Delete everything?' : 'Delete everything in this new app?', NATIVE ? 'Every song, playlist and setting in this app is removed. Your computer keeps its copy.' : 'Songs saved in this version, playlists and settings here are removed. The old app and its songs stay untouched.', 'Delete all', true))) return;
+        P.stop(); wipeOnPurpose(); db.locked = false; await db.clearAll(); location.reload(); return;
       }
     }
   });
@@ -621,4 +633,25 @@ export function handleHash() {
     history.replaceState(null, '', location.pathname + location.search);
     try { receiveWith(bridgeSource(origin), null, null); } catch (e) { const el = openReceive(); el.querySelector('#rx-body').innerHTML = `<p class="sheet-p">${rxError(e)}</p>`; }
   }
+}
+
+// ---------------------------------------------------------------- Android app: is there a newer version? (only when asked)
+async function checkUpdate() {
+  const sub = document.getElementById('upd-sub');
+  const say = (t) => { if (sub) sub.innerHTML = t; };
+  say('Asking GitHub…');
+  try {
+    const info = await appInfo();
+    const r = await fetch('https://api.github.com/repos/luvremak/M3R4K1/releases/tags/android', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? 'no Android version published yet' : `GitHub answered ${r.status}`);
+    const rel = await r.json();
+    const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name));
+    const latest = String(rel.name || '').match(/(\d+(?:\.\d+)+)/);
+    const mine = info && info.version;
+    const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+    if (!apk || !latest) return say('No Android version published yet.');
+    if (mine && !newer(latest[1], mine)) return say(`You have the newest version (${esc(mine)}).`);
+    say(`<b>Version ${esc(latest[1])} is ready.</b> Download it and open the file: it installs over this one and keeps everything.`);
+    if (await confirmSheet(`Version ${latest[1]} is ready`, 'It downloads in your browser. Open the file when it finishes: it installs over this one, and your music and playlists stay.', 'Download')) location.href = apk.browser_download_url;
+  } catch (e) { say(`Couldn't check: ${esc(String((e && e.message) || e))}`); }
 }

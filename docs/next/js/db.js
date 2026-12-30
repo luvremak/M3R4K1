@@ -5,7 +5,11 @@
 // 3. Every failed write is reported (onError), never silently ignored.
 // 4. If the library couldn't be read, the database is locked: nothing can be written at all until the app reopens.
 
+import { NATIVE, files } from './native.js';
+
 const NAME = 'm3r4k1-next';
+// in the Android app, songs and covers are files (see native.js), not database records
+const FILE_STORES = NATIVE ? new Set(['audio', 'covers']) : new Set();
 const VERSION = 1;
 const STORES = { tracks: 'id', playlists: 'id', albums: 'id', audio: null, covers: null, kv: null };
 
@@ -72,14 +76,17 @@ export const db = {
   },
 
   // ---- reads (errors propagate)
-  get(store, key) { return this.tx(store, 'readonly', (t) => reqP(t.objectStore(store).get(key))); },
+  get(store, key) { if (FILE_STORES.has(store)) return files.blob(store, key); return this.tx(store, 'readonly', (t) => reqP(t.objectStore(store).get(key))); },
   all(store) { return this.tx(store, 'readonly', (t) => reqP(t.objectStore(store).getAll())); },
-  keys(store) { return this.tx(store, 'readonly', (t) => reqP(t.objectStore(store).getAllKeys())); },
+  keys(store) { if (FILE_STORES.has(store)) return files.list(store); return this.tx(store, 'readonly', (t) => reqP(t.objectStore(store).getAllKeys())); },
+  fileURL(store, key) { return FILE_STORES.has(store) ? files.url(store, key) : null; },
+  isFileStore: (store) => FILE_STORES.has(store),
   count(store) { return this.tx(store, 'readonly', (t) => reqP(t.objectStore(store).count())); },
 
   // ---- writes (refused while locked; failures reported)
   async put(store, value, key) {
     this.guard(`save ${store}`);
+    if (FILE_STORES.has(store)) { try { await files.write(store, key, value); this.wrote(); return key; } catch (e) { return this.fail(e, `save ${store}`); } }
     try { const r = await this.tx(store, 'readwrite', (t) => reqP(key === undefined ? t.objectStore(store).put(value) : t.objectStore(store).put(value, key))); this.wrote(); return r; }
     catch (e) { return this.fail(e, `save ${store}`); }
   },
@@ -91,11 +98,14 @@ export const db = {
   },
   async del(store, key) {
     this.guard(`delete from ${store}`);
+    if (FILE_STORES.has(store)) { try { await files.remove(store, key); this.wrote(); return; } catch (e) { return this.fail(e, `delete from ${store}`); } }
     try { await this.tx(store, 'readwrite', (t) => reqP(t.objectStore(store).delete(key))); this.wrote(); }
     catch (e) { return this.fail(e, `delete from ${store}`); }
   },
   async clearAll() {
     this.guard('delete everything');
+    for (const s of FILE_STORES) await files.clear(s);
+    if (NATIVE) { await files.removeText('library.json'); await files.removeText('library-prev.json'); }
     return this.tx(Object.keys(STORES), 'readwrite', (t) => { for (const s of Object.keys(STORES)) t.objectStore(s).clear(); });
   },
 };
@@ -106,6 +116,7 @@ export const oldDb = {
   handle: null,
   async open() {
     if (this.handle) return this.handle;
+    if (NATIVE) return null; // the Android app has no old app next to it
     try {
       // only if it really exists: opening a database that doesn't exist would create an empty one and break the old app
       if (!indexedDB.databases) return null;

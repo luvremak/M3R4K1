@@ -3,7 +3,8 @@
 // - a song that can't play is skipped with a message, never a silent stop
 // - looping uses the browser's own loop, which keeps working when the screen is off
 // - everything is driven by the audio element's own events, not by timers (Android slows timers down)
-import { S, byId, audioBlob, hasAudio, saveKV, saveTrack, coverKeyOf, coverURL } from './store.js';
+import { S, byId, audioBlob, audioSrc, hasAudio, saveKV, saveTrack, coverKeyOf, coverURL, coverBlob } from './store.js';
+import { NATIVE, nativeSession } from './native.js';
 import { histAdd, histPlay, shownTitle } from './listen.js';
 import { uid, shuffleArr } from './util.js';
 
@@ -90,11 +91,11 @@ const ambVol = () => (S.settings.ambVol == null ? 0.45 : S.settings.ambVol);
 export const ambCurrent = () => ambId;
 export async function ambPlay(id) {
   const t = byId.get(id);
-  const blob = t ? await audioBlob(id).catch(() => null) : null;
-  if (!blob) { notify("This sound's file isn't on this phone."); return; }
+  const src = t ? await audioSrc(id).catch(() => null) : null;
+  if (!src) { notify("This sound's file isn't on this phone."); return; }
   ambStop(true);
-  ambURL = URL.createObjectURL(blob); ambId = id; ambLastT = 0;
-  amb.src = ambURL; amb.loop = true; amb.volume = ambVol();
+  ambURL = src.temp ? src.url : null; ambId = id; ambLastT = 0;
+  amb.src = src.url; amb.loop = true; amb.volume = ambVol();
   try { await amb.play(); } catch (e) { if (!(e && e.name === 'AbortError')) notify("Couldn't play that sound."); }
   emit('amb');
 }
@@ -123,13 +124,13 @@ async function loadAt(i, { autoplay = true, startAt = 0 } = {}) {
   saveQueue();
   emit('track');
   if (!t) return skipBroken(it, 'not in the library any more');
-  let blob = null;
-  try { blob = await audioBlob(t.id); } catch (e) { blob = null; }
-  if (my !== loading) return false; // something else was chosen meanwhile
-  if (!blob) return skipBroken(it, hasAudio(t.id) ? "its file couldn't be read" : 'its file is missing: get it again from your computer');
-  const url = URL.createObjectURL(blob);
+  let src = null;
+  try { src = await audioSrc(t.id); } catch (e) { src = null; }
+  if (my !== loading) { if (src && src.temp) URL.revokeObjectURL(src.url); return false; } // something else was chosen meanwhile
+  if (!src) return skipBroken(it, hasAudio(t.id) ? "its file couldn't be read" : 'its file is missing: get it again from your computer');
+  const url = src.url;
   const old = srcURL;
-  srcURL = url; loadedQid = it.qid;
+  srcURL = src.temp ? url : null; loadedQid = it.qid;
   freshRun();
   audio.loop = loopsHere(t);
   audio.src = url;
@@ -188,9 +189,7 @@ audio.addEventListener('timeupdate', () => {
   sleepCheck();
   if (S.settings.resume) { S.resume = { time: now, qid: loadedQid }; saveKV('resume', 5000); }
   emit('time');
-  if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && isFinite(audio.duration) && audio.duration > 0) {
-    try { navigator.mediaSession.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate || 1, position: Math.min(now, audio.duration) }); } catch { /* fine */ }
-  }
+  if (isFinite(audio.duration) && audio.duration > 0) session.position(audio.duration, Math.min(now, audio.duration), audio.playbackRate || 1);
 });
 audio.addEventListener('playing', () => { fails = 0; failed.delete((currentTrack() || {}).id); emit('state'); });
 audio.addEventListener('pause', () => { if (ambId && !amb.paused && !audio.ended) { amb.pause(); ambWasOn = true; emit('amb'); } emit('state'); });
@@ -236,26 +235,62 @@ audio.addEventListener('waiting', () => {
 });
 audio.addEventListener('canplay', () => { clearTimeout(stallTimer); stallTries = 0; });
 
-// ---- lock screen, headphones, car
+// ---- lock screen, headphones, car. In the Android app this is a media playback service: it shows the
+// controls and keeps the app running with the screen off while something plays.
+const session = (() => {
+  const web = 'mediaSession' in navigator ? navigator.mediaSession : null;
+  let lastPos = 0;
+  return {
+    meta(m) {
+      if (NATIVE) return nativeSession.setMetadata(m).catch(() => {});
+      if (!web) return;
+      try { web.metadata = new MediaMetadata(m); } catch { /* fine */ }
+    },
+    state(st) {
+      if (NATIVE) return nativeSession.setPlaybackState({ playbackState: st }).catch(() => {});
+      if (web) try { web.playbackState = st; } catch { /* fine */ }
+    },
+    position(duration, position, playbackRate) {
+      if (NATIVE) { if (Date.now() - lastPos < 4000) return; lastPos = Date.now(); return nativeSession.setPositionState({ duration, position, playbackRate }).catch(() => {}); }
+      if (web && web.setPositionState) try { web.setPositionState({ duration, position, playbackRate }); } catch { /* fine */ }
+    },
+    action(a, fn) {
+      if (NATIVE) return nativeSession.setActionHandler({ action: a }, (d) => fn(d || {})).catch(() => {});
+      if (web) try { web.setActionHandler(a, fn); } catch { /* not supported */ }
+    },
+  };
+})();
+const blobDataURL = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => res(null); r.readAsDataURL(b); });
 async function updateSession(t) {
-  if (!('mediaSession' in navigator) || !t) return;
+  if (!t) return;
   const discreet = S.settings.discreet === 'all' || (S.settings.discreet === 'sounds' && t.kind === 'sound');
   const meta = { title: discreet ? (t.alias || 'M3R4K1') : t.title || 'Untitled', artist: discreet ? '' : t.artist || '', album: discreet ? '' : t.album || '' };
-  try { navigator.mediaSession.metadata = new MediaMetadata(meta); } catch { return; }
+  session.meta(meta);
   if (discreet) return;
-  const url = await coverURL(coverKeyOf(t));
-  if (url && currentTrack() === t) { try { navigator.mediaSession.metadata = new MediaMetadata({ ...meta, artwork: [{ src: url, sizes: '512x512' }] }); } catch { /* fine */ } }
+  const key = coverKeyOf(t);
+  if (!key) return;
+  // the Android notification can't read the app's own addresses: it gets the picture itself (small enough)
+  let src = null;
+  if (NATIVE) { const b = await coverBlob(key).catch(() => null); if (b && b.size < 1500000) src = await blobDataURL(b); }
+  else src = await coverURL(key);
+  if (src && currentTrack() === t) session.meta({ ...meta, artwork: [{ src, sizes: '512x512' }] });
 }
-if ('mediaSession' in navigator) {
-  const set = (a, fn) => { try { navigator.mediaSession.setActionHandler(a, fn); } catch { /* not supported */ } };
-  set('play', () => toggle(true));
-  set('pause', () => toggle(false));
-  set('nexttrack', () => next());
-  set('previoustrack', () => prev());
-  set('seekto', (d) => { if (d && isFinite(d.seekTime)) seek(d.seekTime); });
-  set('seekbackward', () => seek(Math.max(0, audio.currentTime - 10)));
-  set('seekforward', () => seek(audio.currentTime + 10));
-}
+session.action('play', () => toggle(true));
+session.action('pause', () => toggle(false));
+session.action('nexttrack', () => next());
+session.action('previoustrack', () => prev());
+session.action('seekto', (d) => { if (d && isFinite(d.seekTime)) seek(d.seekTime); });
+session.action('seekbackward', () => seek(Math.max(0, audio.currentTime - 10)));
+session.action('seekforward', () => seek(audio.currentTime + 10));
+if (!NATIVE) session.action('stop', () => toggle(false));
+// the service runs while something plays (main player or the sound under your music), so the app keeps going with the screen off
+const syncSessionState = () => session.state(!audio.paused || (ambId && !amb.paused) ? 'playing' : currentTrack() ? 'paused' : 'none');
+audio.addEventListener('play', syncSessionState);
+audio.addEventListener('playing', syncSessionState);
+audio.addEventListener('pause', () => setTimeout(syncSessionState, 50));
+audio.addEventListener('ended', () => setTimeout(syncSessionState, 50));
+amb.addEventListener('play', syncSessionState);
+amb.addEventListener('pause', () => setTimeout(syncSessionState, 50));
 
 // ---- what the UI calls
 const item = (id) => ({ id, qid: uid() });

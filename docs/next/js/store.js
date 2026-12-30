@@ -1,5 +1,6 @@
 // The library in memory, and how each piece is saved. Small records, saved one at a time.
 import { db, oldDb } from './db.js';
+import { NATIVE, files } from './native.js';
 import { sleepMs } from './util.js';
 
 export const DEFAULTS = {
@@ -124,6 +125,12 @@ export async function audioBlob(id) {
   return null;
 }
 export async function putAudio(id, blob) { await db.put('audio', blob, id); has.audio.add(id); }
+// what the player plays: in the Android app the file itself (streamed, nothing loaded into memory)
+export async function audioSrc(id) {
+  if (NATIVE && has.audio.has(id)) return { url: await db.fileURL('audio', id), temp: false };
+  const b = await audioBlob(id);
+  return b ? { url: URL.createObjectURL(b), temp: true } : null;
+}
 
 // ---- covers: a small cache of image addresses, filled when a cover is first shown
 const coverCache = new Map();
@@ -147,6 +154,7 @@ export const cachedCover = (key) => coverCache.get(key) || null;
 export async function coverURL(key) {
   if (!key) return null;
   if (coverCache.has(key)) return coverCache.get(key);
+  if (NATIVE && has.covers.has(key)) { const u = await db.fileURL('covers', key) + '?v=' + Date.now().toString(36); coverCache.set(key, u); return u; }
   let b = null;
   try { if (has.covers.has(key)) b = await db.get('covers', key); if (!b && has.oldCovers.has(key)) b = await oldDb.get('covers', key); } catch { b = null; }
   const url = b ? URL.createObjectURL(b) : null;
@@ -159,7 +167,7 @@ export async function coverBlob(key) {
   return null;
 }
 export async function putCover(key, blob) {
-  const old = coverCache.get(key); if (old) URL.revokeObjectURL(old);
+  const old = coverCache.get(key); if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
   coverCache.delete(key);
   if (blob) { await db.put('covers', blob, key); has.covers.add(key); } else if (has.covers.has(key)) { await db.del('covers', key); has.covers.delete(key); }
 }
@@ -181,4 +189,49 @@ export async function deleteTracks(ids) {
     if (has.covers.has(id)) await putCover(id, null);
   }
   reindex();
+}
+
+// ---- the Android app: the whole library info in a file too (library.json), restored if the database is ever empty
+const SNAP_KV = ['settings', 'queue', 'resume', 'history', 'journal', 'remote', 'syncDel', 'tags', 'p2p'];
+let snapTimer = 0, snapTracks = -1, wipingOnPurpose = false;
+export function scheduleSnapshot(ms = 15000) {
+  if (!NATIVE || db.locked || wipingOnPurpose) return;
+  clearTimeout(snapTimer);
+  snapTimer = setTimeout(() => { writeSnapshot().catch((e) => console.warn('library.json', e)); }, ms);
+}
+export async function writeSnapshot() {
+  clearTimeout(snapTimer);
+  if (!NATIVE || db.locked || wipingOnPurpose) return;
+  // never replace a library that had songs with an empty one (unless the person deleted everything on purpose)
+  if (!S.tracks.length && !wipingOnPurpose) {
+    if (snapTracks < 0) { const old = await files.readText('library.json').catch(() => null); snapTracks = old ? ((JSON.parse(old).tracks || []).length) : 0; }
+    if (snapTracks > 0) return;
+  }
+  const kv = {};
+  for (const k of SNAP_KV) kv[k] = kvValue(k);
+  const text = JSON.stringify({ v: 1, at: Date.now(), tracks: S.tracks, playlists: S.playlists, albums: S.albums, kv });
+  // once a day, keep yesterday's copy too
+  const today = new Date().toISOString().slice(0, 10);
+  if (S.lastSnapDay !== today) { await files.copy('library.json', 'library-prev.json'); S.lastSnapDay = today; }
+  await files.writeText('library.json', text);
+  snapTracks = S.tracks.length;
+}
+export function wipeOnPurpose() { wipingOnPurpose = true; clearTimeout(snapTimer); }
+// read the file; if it has a library and the database doesn't, put it back. Returns how many songs came back.
+export async function restoreFromSnapshot() {
+  if (!NATIVE) return 0;
+  let text = await files.readText('library.json');
+  let snap = null;
+  try { snap = text ? JSON.parse(text) : null; } catch { snap = null; }
+  if (!snap || !(snap.tracks || []).length) {
+    text = await files.readText('library-prev.json');
+    try { snap = text ? JSON.parse(text) : null; } catch { snap = null; }
+  }
+  if (!snap || !(snap.tracks || []).length) return 0;
+  await db.putMany('tracks', snap.tracks);
+  await db.putMany('playlists', snap.playlists || []);
+  await db.putMany('albums', snap.albums || []);
+  for (const k of SNAP_KV) if (snap.kv && snap.kv[k] !== undefined && snap.kv[k] !== null) await db.put('kv', snap.kv[k], k);
+  await db.put('kv', { restoredFrom: 'library.json', at: Date.now(), tracks: snap.tracks.length }, 'meta');
+  return snap.tracks.length;
 }
