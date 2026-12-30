@@ -17,6 +17,6 @@ s = s.replace('<script type=\"module\" src=\"js/main.js\"></script>', '<script s
 fs.writeFileSync(p, s);
 "
 cat > www/index.html <<'HTML'
-<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><script>location.replace('next/' + location.hash)</script></head><body style="background:#000"></body></html>
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><script>location.replace('next/index.html' + location.hash)</script></head><body style="background:#000"></body></html>
 HTML
 echo "www ready: $(find www -type f | wc -l) files"
