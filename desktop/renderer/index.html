@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' file: data:; media-src file: data:; connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:*;" />
+  <title>M3R4K1</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="side-tile">
+        <div class="brand"><div><div class="brand-name">M3R4K1</div><div class="brand-tag">meraki blues</div></div><span class="reddot"></span></div>
+        <nav id="nav"></nav>
+      </div>
+      <div class="side-tile" style="flex:1;display:flex;flex-direction:column;min-height:0">
+        <div class="side-section-title">
+          <span class="label">Playlists</span>
+          <button class="icon-btn small" id="btn-new-playlist" title="New playlist"></button>
+        </div>
+        <div id="playlist-nav" class="pl-list"></div>
+      </div>
+      <div class="date-widget" id="date-widget"></div>
+    </aside>
+
+    <main id="main"></main>
+
+    <aside id="nowplaying" class="hidden"></aside>
+
+    <footer id="player">
+      <div class="p-left">
+        <div id="p-cover" class="cover sm"></div>
+        <canvas id="viz-mini" aria-hidden="true"></canvas>
+        <div class="p-meta">
+          <div id="p-title" class="p-title">Nothing playing</div>
+          <div id="p-artist" class="p-artist">Add music to get started</div>
+        </div>
+        <button class="icon-btn" id="p-fav" title="Favorite"></button>
+      </div>
+      <div class="p-center">
+        <div class="p-buttons">
+          <button class="icon-btn" id="p-shuffle" title="Shuffle"></button>
+          <button class="circ-btn" id="p-prev" title="Previous (Ctrl+←)"></button>
+          <button class="play-btn" id="p-play" title="Play / Pause (Space)"></button>
+          <button class="circ-btn" id="p-next" title="Next (Ctrl+→)"></button>
+          <button class="icon-btn" id="p-repeat" title="Repeat"></button><span class="p-loop" id="p-loop" hidden></span>
+        </div>
+        <div class="p-seek">
+          <div class="p-times"><span id="p-cur" class="time">0:00</span><span id="p-dur" class="time dur">0:00</span></div>
+          <div class="dotbar"><div class="db-base"></div><div class="db-fill"></div><input type="range" id="p-seekbar" min="0" max="1000" value="0" /></div>
+        </div>
+      </div>
+      <div class="p-right">
+        <button class="circ-btn" id="p-mini" title="Mini player (stays on top)"></button>
+        <button class="circ-btn" id="p-eq" title="Equalizer"></button>
+        <button class="circ-btn" id="p-queue" title="Queue (Q)"></button>
+        <button class="circ-btn" id="p-np" title="Now playing panel"></button>
+        <button class="icon-btn" id="p-mute" title="Mute (M)"></button>
+        <div class="dotbar vol"><div class="db-base"></div><div class="db-fill"></div><input type="range" id="p-volume" min="0" max="100" value="80" /></div>
+      </div>
+    </footer>
+  </div>
+
+  <div id="dropzone" class="hidden"><div class="dz-inner"><div class="dz-icon" id="dz-icon"></div><div class="dz-text">Drop to add</div><div class="label">MP3 · WAV · folders</div></div></div>
+  <div id="modal-root"></div>
+  <div id="menu-root"></div>
+  <div id="toast-root"></div>
+
+  <script src="vendor/trystero.js"></script>
+  <script src="p2p.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

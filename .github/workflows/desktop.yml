@@ -1,0 +1,52 @@
+# Builds the computer app (Windows portable .exe and Linux AppImage) and publishes them as a release
+# named after the version in desktop/package.json. The app's one-click update reads the newest release.
+name: Computer app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/package.json']
+permissions:
+  contents: write
+concurrency:
+  group: desktop
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+      - name: Windows (portable .exe)
+        working-directory: desktop
+        run: npx electron-builder --win portable --x64 --publish never
+      - name: Linux (AppImage)
+        working-directory: desktop
+        run: npx electron-builder --linux AppImage --x64 --publish never
+      - name: Publish
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          ls -la dist
+          EXE="dist/M3R4K1-Portable-$V.exe"; APPIMAGE="dist/M3R4K1-$V-x86_64.AppImage"
+          test -f "$EXE" && test -f "$APPIMAGE"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" "$EXE" "$APPIMAGE" --clobber
+          else
+            cat > notes.md <<NOTES
+          **M3R4K1 $V for your computer**
+
+          - **Windows:** download **M3R4K1-Portable-$V.exe** and double-click it. Nothing to install. If Windows says "Windows protected your PC", click More info → Run anyway (the app isn't signed with a paid certificate).
+          - **Linux:** download the **.AppImage**, make it executable (right-click → Properties → Allow executing, or \`chmod +x\`) and open it.
+
+          Already have M3R4K1? It finds this version by itself: Settings → Check for updates.
+          NOTES
+            gh release create "v$V" "$EXE" "$APPIMAGE" --title "M3R4K1 $V" --notes-file notes.md --latest
+          fi

@@ -1,0 +1,120 @@
+{
+  "name": "m3r4k1",
+  "version": "2.5.4",
+  "description": "M3R4K1 (meraki blues): a dot-matrix music player for your own MP3 and WAV files",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64",
+    "dist:linux": "electron-builder --linux --x64"
+  },
+  "author": {
+    "name": "M3R4K1",
+    "email": "m3r4k1@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "music-metadata": "^7.14.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.1",
+    "resedit": "^3.1.1"
+  },
+  "productName": "M3R4K1",
+  "build": {
+    "appId": "com.m3r4k1.player",
+    "productName": "M3R4K1",
+    "copyright": "M3R4K1",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "share.js",
+      "preload.js",
+      "preload-mini.js",
+      "renderer/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "afterPack": "scripts/afterPack.js",
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "M3R4K1-Portable-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "M3R4K1",
+      "artifactName": "M3R4K1-Setup-${version}.exe",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Audio",
+      "executableName": "m3r4k1",
+      "synopsis": "meraki blues: a dot-matrix music player",
+      "description": "M3R4K1 (meraki blues): a dot-matrix music player for your own MP3 and WAV files",
+      "artifactName": "M3R4K1-${version}-${arch}.${ext}",
+      "desktop": {
+        "entry": {
+          "Name": "M3R4K1",
+          "GenericName": "Music Player",
+          "Comment": "meraki blues: a dot-matrix music player",
+          "Keywords": "music;player;mp3;wav;",
+          "StartupWMClass": "M3R4K1"
+        }
+      }
+    },
+    "appImage": {
+      "artifactName": "M3R4K1-${version}-x86_64.AppImage"
+    },
+    "deb": {
+      "artifactName": "m3r4k1_${version}_amd64.deb",
+      "packageName": "m3r4k1"
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
+    "publish": null
+  },
+  "homepage": "https://github.com/"
+}
