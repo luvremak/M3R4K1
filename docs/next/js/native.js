@@ -73,6 +73,21 @@ export const files = {
   async removeText(name) { try { await FS.deleteFile({ path: `${ROOT}/${name}`, directory: DIR }); } catch (e) { if (!notFound(e)) throw e; } },
 };
 
+// share a file with other apps (Quick Share, Signal, Files, Drive…): written to the app's cache first
+export async function shareBlob(name, blob, title = 'M3R4K1') {
+  const path = `share/${name}`;
+  await FS.rmdir({ path: 'share', directory: 'CACHE', recursive: true }).catch(() => {});
+  for (let off = 0; off < blob.size || off === 0; off += CHUNK) {
+    const data = await b64(blob.slice(off, off + CHUNK));
+    if (off === 0) await FS.writeFile({ path, data, directory: 'CACHE', recursive: true });
+    else await FS.appendFile({ path, data, directory: 'CACHE' });
+    if (blob.size === 0) break;
+  }
+  const { uri } = await FS.getUri({ path, directory: 'CACHE' });
+  try { await N.Share.share({ title, files: [uri], dialogTitle: title }); }
+  catch (e) { if (!/cancel/i.test(String((e && e.message) || e))) throw e; }
+}
+
 // lock screen / notification controls, and staying alive with the screen off (a media playback service)
 export const nativeSession = NATIVE ? N.MediaSession : null;
 

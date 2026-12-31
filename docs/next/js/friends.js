@@ -5,7 +5,7 @@ import { S, byId, audioBlob, coverBlob, saveKVNow } from './store.js';
 import { syncPacket } from './listen.js';
 import { runImport, applyAndSave, rxHooks } from './receive.js';
 import { esc, ic, plural, fmtBytes } from './util.js';
-import { NATIVE } from './native.js';
+import { NATIVE, shareBlob } from './native.js';
 import { openLayer, closeTop, actionSheet, confirmSheet, promptSheet, toast, renderAll, renderMain, view } from './ui.js';
 
 const P2P = () => window.P2P;
@@ -326,7 +326,12 @@ export async function sendFile(sel) {
   head.set([...'M3R4K1LB'].map((ch) => ch.charCodeAt(0)), 0);
   const dv = new DataView(head.buffer); dv.setUint32(8, 1, true); dv.setUint32(12, json.length, true);
   const blob = new Blob([head, json, ...parts], { type: 'application/octet-stream' });
-  const name = `${summary.title.replace(/[“”"\\/:*?<>|]/g, '').trim() || 'M3R4K1 music'}.m3r4k1`;
+  const name = `${summary.title.replace(/[“”"\\/:*?<>|]/g, '').trim() || 'M3R4K1 music'}.m3r4k1`;  if (NATIVE) {
+    toast(`Preparing ${fmtBytes(blob.size)}…`, 2500);
+    try { await shareBlob(name, blob, 'M3R4K1 music'); } catch (err) { toast(`Couldn't share it: ${(err && err.message) || err}`, 4000); }
+    return;
+  }
+
   try {
     const file = new File([blob], name, { type: 'application/octet-stream' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'M3R4K1 music' }); return; }

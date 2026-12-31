@@ -1,7 +1,7 @@
 {
   "name": "m3r4k1-android",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "M3R4K1 for Android: the phone app as a real app, so its music lives in its own storage",
   "devDependencies": {
     "@capacitor/android": "9.2.1",
@@ -10,6 +10,7 @@
     "@capacitor/core": "9.2.1",
     "@capacitor/filesystem": "9.0.0",
     "@capgo/capacitor-media-session": "9.0.7",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "@capacitor/share": "9.0.3"
   }
 }

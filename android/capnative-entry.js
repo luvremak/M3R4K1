@@ -3,4 +3,5 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem } from '@capacitor/filesystem';
 import { App } from '@capacitor/app';
 import { MediaSession } from '@capgo/capacitor-media-session';
-window.M3Native = { Capacitor, Filesystem, App, MediaSession };
+import { Share } from '@capacitor/share';
+window.M3Native = { Capacitor, Filesystem, App, MediaSession, Share };

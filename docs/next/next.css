@@ -41,3 +41,24 @@
 .np-extras { flex-wrap: wrap; }
 .np-extras .pill-btn { max-width: none; }
 .today-row { display: flex; flex-direction: column; gap: 10px; margin: 0 4px 12px; }
+/* drag to reorder */
+.row .drag { width: 34px; height: 44px; display: grid; place-items: center; color: var(--text-3); touch-action: none; flex: none; font-size: 18px; letter-spacing: -3px; cursor: grab; user-select: none; }
+.row.dragging { background: var(--tile-2); border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,.35); position: relative; z-index: 2; }
+/* choosing many songs */
+.row.chosen { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 16px; }
+.row .pk-box { margin-right: 8px; flex: none; }
+#sel-bar { position: absolute; left: 10px; right: 10px; bottom: calc(var(--sab) + 82px); z-index: 12; background: var(--tile-2); border-radius: 24px; padding: 8px 10px; display: flex; align-items: center; gap: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+#sel-bar b { flex: 1; min-width: 0; font-size: 14px; padding-left: 4px; }
+#sel-bar .icon-btn[disabled] { opacity: .35; }
+.lib-sort { margin: 0 4px 6px; }
+.accent-row { display: flex; flex-wrap: wrap; gap: 12px; padding: 4px 4px 16px; }
+/* lyrics */
+.lyrics { padding: 10px 18px 120px; font-size: 20px; line-height: 1.5; }
+.lyrics p { margin: 0 0 12px; color: var(--text); }
+.lyrics.synced p { color: var(--text-3); transition: color .2s; cursor: pointer; }
+.lyrics.synced p.on { color: var(--text); font-weight: 700; }
+/* stats */
+.lib-facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; }
+.lib-facts b { display: block; font-size: 28px; }
+.lib-facts span { font-size: 11px; color: var(--text-3); font-family: var(--mono); text-transform: uppercase; letter-spacing: .1em; }
+.cover-edit { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
