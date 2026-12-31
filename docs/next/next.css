@@ -62,3 +62,7 @@
 .lib-facts b { display: block; font-size: 28px; }
 .lib-facts span { font-size: 11px; color: var(--text-3); font-family: var(--mono); text-transform: uppercase; letter-spacing: .1em; }
 .cover-edit { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; }
+/* Glyph border: dots around the edge of the screen while music plays (never catches taps) */
+#glyph-border { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 9000; }
+#sto-prog { padding: 4px 4px 12px; }
+#sto-prog .dotbar { margin: 8px 0; }

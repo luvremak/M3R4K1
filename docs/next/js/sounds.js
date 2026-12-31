@@ -1,7 +1,9 @@
 // Sounds & subliminals: the Sounds tab, loop rules, sleep timer, a sound under your music, daily goals and
 // streaks, nights, the private journal, code names (discreet mode) and Sounds stats.
 // None of this ever shows up on Home or in the main stats: people who don't use sounds never see it.
-import { S, byId, saveTrack, saveKV, putAudio, putCover, reindex } from './store.js';
+import { S, byId, saveTrack, saveKV, saveSettings, putAudio, putCover, reindex } from './store.js';
+import { makeSortable } from './extras.js';
+import { autoShrink } from './storage.js';
 import { goalTracks, listensOn, streak, lastNight, recentNights, nightReport, goalsDay, monthCells, dayListening, journalSet, MOODS, hist, isPrivate, dayHours, shownTitle } from './listen.js';
 import * as P from './player.js';
 import { esc, ic, plural, fmt, ymd, uid, dotGlyph, RAIN, isSound } from './util.js';
@@ -12,6 +14,17 @@ const hrs = (sec) => (sec >= 3600 ? `${(sec / 3600).toFixed(sec >= 36000 ? 0 : 1
 const clockOf = (ts) => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayName = (key) => { const [y, m, d] = key.split('-').map(Number); const dt = new Date(y, m - 1, d); const yd = new Date(); yd.setDate(yd.getDate() - 1); return key === ymd(new Date()) ? 'Today' : key === ymd(yd) ? 'Yesterday' : dt.toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }); };
 const gdots = (n, goal) => `<span class="gdots">${Array.from({ length: Math.min(goal, 12) }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
+let arranging = false;
+// your own order (Arrange), then by title for anything new
+const byOrder = (a, b) => { const o = S.settings.soundOrder || []; const x = o.indexOf(a.id), y = o.indexOf(b.id); return (x < 0 ? 1e9 : x) - (y < 0 ? 1e9 : y) || byTitle(a, b); };
+export function afterSoundsRender() {
+  const l = document.getElementById('snd-arrange');
+  if (!l) return;
+  makeSortable(l, () => {
+    S.settings.soundOrder = [...l.querySelectorAll('.row')].map((r) => r.dataset.id);
+    saveSettings();
+  });
+}
 const byTitle = (a, b) => (shownTitle(a) || '').localeCompare(shownTitle(b) || '', undefined, { numeric: true, sensitivity: 'base' });
 function dotBars(vals, labels, rows = 7) {
   const mx = Math.max(1, ...vals);
@@ -47,7 +60,11 @@ export function soundsView() {
   const cur = P.currentTrack(), playingId = cur && !P.audio.paused ? cur.id : null, ambId = P.ambCurrent();
   const sub = `${plural(list.length, 'sound')} · ${S.settings.loopSounds !== false ? 'they loop until you stop them' : 'looping is off'}`;
   let html = `<div class="view-head"><div class="view-kicker"><span class="reddot"></span>Ambience</div><h1 class="view-title">Sounds</h1><div class="view-sub">${sub}</div></div>`;
-  html += `<div class="home-acts"><button class="btn primary" data-act="sound-add">${ic.plus} Add sounds</button><button class="btn" data-act="sound-stats">${ic.chart || ic.library} Sounds stats</button></div>`;
+  html += `<div class="home-acts"><button class="btn primary" data-act="sound-add">${ic.plus} Add sounds</button><button class="btn" data-act="sound-stats">${ic.chart || ic.library} Sounds stats</button>${list.length > 1 ? `<button class="btn ${arranging ? 'primary' : ''}" data-act="sound-arrange">${arranging ? `${ic.check} Done` : 'Arrange'}</button>` : ''}</div>`;
+  if (arranging) {
+    const ordered = list.slice().sort(byOrder);
+    return html + `<p class="hint" style="margin:0 8px 10px">Hold ⋮⋮ and drag to put your sounds in your own order.</p><div class="list" id="snd-arrange">${ordered.map((t, i) => `<div class="row" data-id="${t.id}" data-idx="${i}">${trackCover(t, 'xs')}<div class="t-text"><div class="t-title">${esc(shownTitle(t))}</div><div class="t-artist">${esc((t.genre || '').trim() || 'Other')}</div></div><span class="drag" data-drag aria-label="Hold and drag to move">⋮⋮</span></div>`).join('')}</div>`;
+  }
   if (ambId && byId.get(ambId)) html += `<div class="amb-bar"><span class="label">Under your music</span><b>${esc(shownTitle(byId.get(ambId)))}</b><input type="range" min="0" max="100" value="${Math.round((S.settings.ambVol == null ? 0.45 : S.settings.ambVol) * 100)}" data-amb-vol aria-label="Volume of the sound under your music" /><button class="icon-btn" data-act="amb-stop" aria-label="Stop the sound under your music">${ic.x}</button></div>`;
   html += todayRow();
   if (!list.length) {
@@ -59,7 +76,7 @@ export function soundsView() {
   const names = [...groups.keys()].sort((a, b) => (a === 'Other') - (b === 'Other') || a.localeCompare(b));
   for (const g of names) {
     if (names.length > 1) html += `<div class="section-label"><span class="label">${esc(g)}</span></div>`;
-    html += `<div class="pgrid">${groups.get(g).sort(byTitle).map((t) => {
+    html += `<div class="pgrid">${groups.get(g).sort(byOrder).map((t) => {
       const on = playingId === t.id, under = ambId === t.id;
       return `<div class="pcard scard ${cur && cur.id === t.id ? 'playing' : ''}" data-sound="${t.id}">${trackCover(t)}
         <button class="s-play ${on ? 'on' : ''}" aria-label="${on ? 'Pause' : 'Play'}">${on ? ic.pause : ic.play}</button>
@@ -86,6 +103,7 @@ export function soundsClick(e) {
   if (!a) return false;
   if (a.dataset.act === 'sound-stats') { soundStatsSheet(); return true; }
   if (a.dataset.act === 'sound-add') { addFromPhone({ asSound: true }); return true; }
+  if (a.dataset.act === 'sound-arrange') { arranging = !arranging; renderMain(); return true; }
   if (a.dataset.act === 'amb-stop') { P.ambStop(); renderMain(); return true; }
   return false;
 }
@@ -335,6 +353,7 @@ export function addFromPhone({ asSound = false } = {}) {
     if (el.isConnected) closeTop();
     renderAll();
     toast(`${added ? `Added ${plural(added, asSound ? 'sound' : 'song')}` : 'Nothing added'}${bad.length ? ` · ${bad.length} couldn't be read` : ''}`, 3500);
+    if (added) autoShrink();
   };
   inp.click();
 }

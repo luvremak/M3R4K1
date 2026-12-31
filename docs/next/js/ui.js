@@ -9,9 +9,11 @@ import { shownTitle, syncedDevices } from './listen.js';
 import { parsePair, wifiSource, bridgeSource, fileSource, runImport, protectStorage } from './receive.js';
 import { openFriends, friendsStatus, hasOwnDevices, syncNow, enabled as friendsOn } from './friends.js';
 import { sel, selectToggle, startSelect, endSelect, drawSelBar, setLibIds, makeSortable, movePlaylistSong, songChooser, addToPlaylistSheet, mixesHTML, mixIds, recentlyAdded, recentlyPlayed, lyricsSheet, statsPage, accentChips, changeTrackCover, removeTrackCover, changeAlbumCover, unifyAlbumCovers, changePlaylistCover } from './extras.js';
-import { soundsView, soundsClick, soundsInput, trackExtras, loopSheet, sleepSheet, loopLabel, sleepLabel, addFromPhone } from './sounds.js';
+import { eqSheet, eqLabel, eqSettings, openGlyphMode, setGlyphBorder } from './fx.js';
+import { storageSheet, autoShrink } from './storage.js';
+import { afterSoundsRender, soundsView, soundsClick, soundsInput, trackExtras, loopSheet, sleepSheet, loopLabel, sleepLabel, addFromPhone } from './sounds.js';
 
-export const APP_VERSION = '3.1.0';
+export const APP_VERSION = '3.2.0';
 export const view = { tab: 'home', lib: 'songs', open: null };
 let searchQ = '';
 
@@ -113,6 +115,7 @@ export function renderMain() {
   hydrate(main);
   const si = $('#search'); if (si) { si.value = searchQ; }
   if (v === 'more') fillStorage();
+  if (v === 'sounds') afterSoundsRender();
   if (v === 'queue') {
     const ql = document.getElementById('q-list');
     if (ql) { const order = [...ql.querySelectorAll('.row')].map((r) => +r.dataset.idx); makeSortable(ql, (from, to) => { P.moveInQueue(order[from], order[to]); }); }
@@ -317,7 +320,13 @@ function moreView() {
     <div class="set-group"><h4>Theme</h4><div class="theme-row">${THEMES.map(([k, l]) => `<button class="chip ${s.theme === k ? 'on' : ''}" data-theme-set="${k}">${l}</button>`).join('')}</div>
       <div class="set-row" style="border:none"><div class="sl"><b>Accent colour</b><span>Buttons, the playing song and the dots.</span></div></div>${accentChips()}</div>
     <div class="set-group"><h4>Your music</h4><div class="set-row"><div class="sl"><b>Stats</b><span>What you listen to, when, and your top songs and artists. Sounds and subliminals have their own stats on the Sounds tab.</span></div><button class="btn" data-act="stats">Open</button></div></div>
-    <div class="set-group"><h4>Storage</h4><div id="st-box"><p class="hint">Measuring…</p></div></div>
+    <div class="set-group"><h4>Sound &amp; light</h4>
+      <div class="set-row"><div class="sl"><b>Equalizer</b><span>${esc(eqSettings().on ? eqLabel() + ' · on' : 'Off')}</span></div><button class="btn" data-act="eq">Open</button></div>
+      <div class="set-row"><div class="sl"><b>Glyph mode</b><span>The whole screen dances in dots: bars, ring, wave or the phone's border.</span></div><button class="btn" data-act="glyph">Open</button></div>
+      ${tog('glyphBorder', 'Glyph border', 'Dots all around the edge of the screen light up with the music while it plays.')}
+    </div>
+    <div class="set-group"><h4>Storage</h4><div id="st-box"><p class="hint">Measuring…</p></div>
+      <div class="set-row"><div class="sl"><b>Storage &amp; phone-size copies</b><span>See what takes space, make songs smaller, remove the ones you don't play.</span></div><button class="btn" data-act="storage">Open</button></div></div>
     <div class="set-group"><h4>Problems</h4>
       <div class="set-row"><div class="sl"><b>What went wrong lately</b><span>${db.log.length ? `${plural(db.log.length, 'problem')} since the app opened` : 'Nothing so far'}</span></div>${db.log.length ? `<button class="btn" data-act="problems">Show</button>` : ''}</div>
     </div>
@@ -382,7 +391,7 @@ function openNowPlaying() {
       <button class="circ-btn" data-np="next" aria-label="Next">${ic.next}</button>
       <button class="icon-btn ${rep !== 'off' ? 'on' : ''}" data-np="repeat" aria-label="Repeat">${rep === 'one' ? ic.repeat1 : ic.repeat}</button>
     </div>
-    <div class="np-extras"><button class="pill-btn ${P.wantsLoop(t) ? 'on' : ''}" data-np="loop">${ic.repeat1}<span data-loop-label>${esc(loopLabel())}</span></button><button class="pill-btn ${P.sleepInfo() ? 'on' : ''}" data-np="sleep">${ic.moon}<span data-sleep-label>${esc(sleepLabel())}</span></button><button class="pill-btn" data-np="queue">${ic.queue}<span>Queue</span></button>${(t.lyrics || '').trim() ? `<button class="pill-btn" data-np="lyrics">${ic.lyrics || ic.file}<span>Lyrics</span></button>` : ''}</div>`, { type: 'full', onClose: () => { npEl = null; } });
+    <div class="np-extras"><button class="pill-btn ${P.wantsLoop(t) ? 'on' : ''}" data-np="loop">${ic.repeat1}<span data-loop-label>${esc(loopLabel())}</span></button><button class="pill-btn ${P.sleepInfo() ? 'on' : ''}" data-np="sleep">${ic.moon}<span data-sleep-label>${esc(sleepLabel())}</span></button><button class="pill-btn" data-np="queue">${ic.queue}<span>Queue</span></button><button class="pill-btn ${eqSettings().on ? 'on' : ''}" data-np="eq">${ic.eq || ic.settings}<span>${esc(eqLabel())}</span></button><button class="pill-btn" data-np="glyph">${ic.glyph || ic.rain}<span>Glyph</span></button>${(t.lyrics || '').trim() ? `<button class="pill-btn" data-np="lyrics">${ic.lyrics || ic.file}<span>Lyrics</span></button>` : ''}</div>`, { type: 'full', onClose: () => { npEl = null; } });
   npEl = el;
   const seek = el.querySelector('#np-seek');
   const secs = () => (+seek.value / 1000) * (isFinite(P.audio.duration) ? P.audio.duration : 0);
@@ -402,6 +411,8 @@ function openNowPlaying() {
     if (a === 'loop') { const cur = P.currentTrack(); return loopSheet(cur && cur.id); }
     if (a === 'sleep') return sleepSheet();
     if (a === 'lyrics') return lyricsSheet();
+    if (a === 'eq') return eqSheet(() => { const b = npEl && npEl.querySelector('[data-np="eq"]'); if (b) { b.classList.toggle('on', eqSettings().on); b.querySelector('span').textContent = eqLabel(); } });
+    if (a === 'glyph') return openGlyphMode();
     if (a === 'menu') { const cur = P.currentTrack(); if (cur) trackMenu(cur); }
   });
   updateTime();
@@ -580,6 +591,7 @@ export async function receiveWith(src, el, pair) {
     if (sum.removed) parts.push(`${sum.removed} removed`);
     if (sum.backedUp) parts.push(`${plural(sum.backedUp, 'phone-only song')} copied to the computer`);
     if (sum.synced) parts.push('synced');
+    if (sum.added || sum.updated) autoShrink();
     body.innerHTML = `<div class="rx-done"><h2 class="sheet-title">${sum.cancelled ? 'Stopped' : 'Done'}</h2><p class="sheet-p">${esc(parts.join(' · ') || 'Already up to date')}</p>
       ${sum.failed.length ? `<div class="rx-failed"><b>${plural(sum.failed.length, 'song')} didn't arrive</b><ul>${sum.failed.slice(0, 20).map((f) => `<li>${esc(f.title)} <span class="hint">${esc(f.why)}</span></li>`).join('')}</ul><p class="hint">Getting music again tries only these.</p></div>` : ''}
       <button class="btn primary block" data-rx="done">OK</button></div>`;
@@ -636,7 +648,7 @@ export function wire() {
     const mx = e.target.closest('[data-mix]'); if (mx) return openMix(mx.dataset.mix);
     if (sel.on && view.tab === 'library') { const r = e.target.closest('.row[data-ctx="lib"]'); if (r) return selectToggle(r.dataset.id); }
     const tg = e.target.closest('[data-tog]');
-    if (tg) { const k = tg.dataset.tog; S.settings[k] = !(S.settings[k] !== false && S.settings[k]); saveSettings(); if (k === 'loopSounds') P.refreshLoop(); renderAll(); return; }
+    if (tg) { const k = tg.dataset.tog; S.settings[k] = !(S.settings[k] !== false && S.settings[k]); saveSettings(); if (k === 'loopSounds') P.refreshLoop(); if (k === 'glyphBorder') setGlyphBorder(S.settings.glyphBorder); renderAll(); return; }
     const a = e.target.closest('[data-act]');
     const row = e.target.closest('.row[data-id]');
     if (row) {
@@ -650,6 +662,9 @@ export function wire() {
       case 'music-add': return addFromPhone({ asSound: false });
       case 'select': return startSelect();
       case 'stats': return statsPage();
+      case 'eq': return eqSheet(() => renderMain());
+      case 'glyph': return openGlyphMode();
+      case 'storage': return storageSheet();
       case 'q-save': { const ids = S.queue.map((q) => q.id).filter((id) => byId.has(id)); if (!ids.length) return; return addToPlaylistSheet(ids); }
       case 'sound-add-more': return addFromPhone({ asSound: true });
       case 'friends': return openFriends();

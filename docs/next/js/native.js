@@ -36,6 +36,11 @@ export const files = {
     for (const n of names.filter((x) => x.endsWith('.part'))) FS.deleteFile({ path: `${ROOT}/${folder}/${n}`, directory: DIR }).catch(() => {});
     return names.filter((n) => !n.endsWith('.part')).map(unname);
   },
+  async sizes(folder) {
+    let r;
+    try { r = await FS.readdir({ path: `${ROOT}/${folder}`, directory: DIR }); } catch (e) { if (notFound(e)) return new Map(); throw e; }
+    return new Map((r.files || []).filter((f) => typeof f !== 'string' && !f.name.endsWith('.part')).map((f) => [unname(f.name), Number(f.size) || 0]));
+  },
   // written in pieces to "name.part", checked, then renamed: a file is either whole or not there
   async write(folder, key, blob) {
     const path = `${ROOT}/${folder}/${fname(key)}`, part = path + '.part';

@@ -172,6 +172,7 @@ async function hostReceive({ contact, index, pull, report, oid, cancel }) {
     const sum = await runImport(src, { onProgress, signal: panel.signal, source: friend ? 'friend' : 'device', partial: true });
     clearInterval(tick);
     renderAll();
+    if (sum.added) import('./storage.js').then((m) => m.autoShrink()).catch(() => {});
     if (sum.cancelled) { panel.finish(`<h2 class="sheet-title">Stopped</h2><p class="sheet-p">${rxErrorText({ kind: 'cancel' }, contact)}</p>`); const e = new Error('cancel'); e.kind = 'cancel'; throw e; }
     const parts = [];
     if (sum.added) parts.push(`${plural(sum.added, 'new song')}`);

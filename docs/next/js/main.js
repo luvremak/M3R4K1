@@ -7,6 +7,7 @@ import * as P from './player.js';
 import { renderAll, wire, toast, setProblem, applyTheme, handleHash, APP_VERSION } from './ui.js';
 import { esc, plural } from './util.js';
 import { initFriends, myName } from './friends.js';
+import { initFx } from './fx.js';
 
 window.__m3next = { S, db, P, version: APP_VERSION }; // for tests and for checking problems by hand
 
@@ -54,6 +55,7 @@ async function boot() {
   P.restore();
   handleHash();
   initFriends();
+  initFx();
   // save what's pending when the app goes to the background (the phone may kill it there)
   document.addEventListener('visibilitychange', () => { if (document.hidden) { flushKV(); if (NATIVE) setTimeout(() => writeSnapshot().catch(() => {}), 300); } });
   window.addEventListener('pagehide', () => flushKV());
