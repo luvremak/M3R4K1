@@ -1,5 +1,7 @@
-# Builds the computer app (Windows portable .exe and Linux AppImage) and publishes them as a release
-# named after the version in desktop/package.json. The app's one-click update reads the newest release.
+# Builds the computer app and publishes it as a release named after the version in desktop/package.json:
+#   Windows: M3R4K1-Setup-<v>.exe (installer) and M3R4K1-Portable-<v>.exe (no install)
+#   Linux:   M3R4K1-<v>-x86_64.AppImage
+# The app's one-click update reads the newest release and picks the file that matches how it was installed.
 name: Computer app
 on:
   workflow_dispatch:
@@ -12,7 +14,27 @@ concurrency:
   group: desktop
   cancel-in-progress: false
 jobs:
-  build:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+      - name: Windows (installer + portable)
+        working-directory: desktop
+        run: npx electron-builder --win nsis portable --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            desktop/dist/M3R4K1-Setup-*.exe
+            desktop/dist/M3R4K1-Portable-*.exe
+          if-no-files-found: error
+  linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,31 +44,44 @@ jobs:
       - name: Install
         working-directory: desktop
         run: npm ci --no-audit --no-fund
-      - name: Windows (portable .exe)
-        working-directory: desktop
-        run: npx electron-builder --win portable --x64 --publish never
       - name: Linux (AppImage)
         working-directory: desktop
         run: npx electron-builder --linux AppImage --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: desktop/dist/M3R4K1-*-x86_64.AppImage
+          if-no-files-found: error
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
       - name: Publish
-        working-directory: desktop
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          V=$(node -p "require('./package.json').version")
-          ls -la dist
-          EXE="dist/M3R4K1-Portable-$V.exe"; APPIMAGE="dist/M3R4K1-$V-x86_64.AppImage"
-          test -f "$EXE" && test -f "$APPIMAGE"
+          V=$(node -p "require('./desktop/package.json').version")
+          ls -la out
+          SETUP="out/M3R4K1-Setup-$V.exe"; EXE="out/M3R4K1-Portable-$V.exe"; APPIMAGE="out/M3R4K1-$V-x86_64.AppImage"
+          test -f "$SETUP" && test -f "$EXE" && test -f "$APPIMAGE"
           if gh release view "v$V" >/dev/null 2>&1; then
-            gh release upload "v$V" "$EXE" "$APPIMAGE" --clobber
+            gh release upload "v$V" "$SETUP" "$EXE" "$APPIMAGE" --clobber
           else
             cat > notes.md <<NOTES
           **M3R4K1 $V for your computer**
 
-          - **Windows:** download **M3R4K1-Portable-$V.exe** and double-click it. Nothing to install. If Windows says "Windows protected your PC", click More info → Run anyway (the app isn't signed with a paid certificate).
+          - **Windows (recommended):** download **M3R4K1-Setup-$V.exe** and run it. It adds M3R4K1 to the Start menu and the desktop, and you can remove it in Settings → Apps. If Windows says "Windows protected your PC", click More info → Run anyway (the app isn't signed with a paid certificate).
+          - **Windows, no install:** **M3R4K1-Portable-$V.exe** runs straight away, from anywhere (a USB stick too).
           - **Linux:** download the **.AppImage**, make it executable (right-click → Properties → Allow executing, or \`chmod +x\`) and open it.
+
+          Your music and settings live in your user folder, so the installer and the portable version share the same library, and removing the app doesn't delete it.
 
           Already have M3R4K1? It finds this version by itself: Settings → Check for updates.
           NOTES
-            gh release create "v$V" "$EXE" "$APPIMAGE" --title "M3R4K1 $V" --notes-file notes.md --latest
+            gh release create "v$V" "$SETUP" "$EXE" "$APPIMAGE" --title "M3R4K1 $V" --notes-file notes.md --latest
           fi

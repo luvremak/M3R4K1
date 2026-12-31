@@ -55,6 +55,7 @@ export const files = {
     await FS.deleteFile({ path, directory: DIR }).catch(() => {});
     await FS.rename({ from: part, to: path, directory: DIR, toDirectory: DIR });
   },
+  async path(folder, key) { return decodeURI(`${await base()}/${folder}/${fname(key)}`.replace(/^file:\/\//, '')); },
   async url(folder, key) { return window.Capacitor.convertFileSrc(`${await base()}/${folder}/${fname(key)}`); },
   async blob(folder, key) {
     const r = await fetch(await this.url(folder, key));
@@ -95,6 +96,7 @@ export async function shareBlob(name, blob, title = 'M3R4K1') {
 
 // lock screen / notification controls, and staying alive with the screen off (a media playback service)
 export const nativeSession = NATIVE ? N.MediaSession : null;
+export const nativeWidget = NATIVE && N.M3Widget ? N.M3Widget : null;
 
 // the app's own version (from the Android package)
 export async function appInfo() {

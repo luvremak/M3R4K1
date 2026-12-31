@@ -38,12 +38,24 @@ m = m.replace('<uses-permission android:name="android.permission.INTERNET" />', 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />`);
+// the home-screen widget
+must(m, '</application>', 'application end');
+if (!m.includes('PlayerWidget')) m = m.replace('</application>', `    <receiver android:name=".PlayerWidget" android:exported="true" android:label="M3R4K1">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/m3_widget_info" />
+        </receiver>
+        <receiver android:name=".WidgetActionReceiver" android:exported="false" />
+    </application>`);
 fs.writeFileSync(mp, m);
 
 // icons, and a plain black start screen instead of Capacitor's logo
 const res = `${A}/src/main/res`;
 const copy = (from, to) => { for (const f of fs.readdirSync(from)) { const a = path.join(from, f), b = path.join(to, f); if (fs.statSync(a).isDirectory()) { fs.mkdirSync(b, { recursive: true }); copy(a, b); } else fs.copyFileSync(a, b); } };
 copy('res', res);
+copy('native/res', res);
+const javaDir = `${A}/src/main/java/io/github/luvremak/m3r4k1`;
+fs.mkdirSync(javaDir, { recursive: true });
+copy('native/java', javaDir);
 const black = fs.readFileSync('res-extra/splash.png');
 for (const d of fs.readdirSync(res)) { const f = path.join(res, d, 'splash.png'); if (fs.existsSync(f)) fs.writeFileSync(f, black); }
 console.log(`patched: ${versionName} (${versionCode})`);

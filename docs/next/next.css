@@ -66,3 +66,7 @@
 #glyph-border { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 9000; }
 #sto-prog { padding: 4px 4px 12px; }
 #sto-prog .dotbar { margin: 8px 0; }
+.f-pair { display: flex; gap: 8px; }
+.f-pair .f-lab { flex: 1; min-width: 0; }
+.f-album { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 4px 12px; }
+.lyr-in { min-height: 140px; resize: vertical; font-family: inherit; line-height: 1.45; }

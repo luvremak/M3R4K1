@@ -431,7 +431,8 @@ async function installUpdate(send) {
       ].join('\r\n'));
       if (!process.env.M3R4K1_UPDATE_TARGET) spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } else if (kind === 'installer') {
-      spawn(tmp, [], { detached: true, stdio: 'ignore' }).unref();
+      // installs quietly into the same folder, keeps your library (it lives in your user folder, not the app's), then opens M3R4K1 again
+      spawn(tmp, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
     } else throw new Error('This copy of M3R4K1 can\'t update itself');
     updateJob = null;
     if (!process.env.M3R4K1_UPDATE_TARGET) setTimeout(() => app.quit(), 400);

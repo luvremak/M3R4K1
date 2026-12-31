@@ -1,6 +1,6 @@
 {
   "name": "m3r4k1",
-  "version": "2.5.4",
+  "version": "2.5.5",
   "description": "M3R4K1 (meraki blues): a dot-matrix music player for your own MP3 and WAV files",
   "main": "main.js",
   "scripts": {
@@ -71,7 +71,13 @@
       "shortcutName": "M3R4K1",
       "artifactName": "M3R4K1-Setup-${version}.exe",
       "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico"
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "multiLanguageInstaller": true,
+      "installerLanguages": ["en_US", "uk_UA"],
+      "uninstallDisplayName": "M3R4K1"
     },
     "linux": {
       "target": [

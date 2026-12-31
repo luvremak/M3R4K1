@@ -4,4 +4,6 @@ import { Filesystem } from '@capacitor/filesystem';
 import { App } from '@capacitor/app';
 import { MediaSession } from '@capgo/capacitor-media-session';
 import { Share } from '@capacitor/share';
-window.M3Native = { Capacitor, Filesystem, App, MediaSession, Share };
+import { registerPlugin } from '@capacitor/core';
+const M3Widget = registerPlugin('M3Widget');
+window.M3Native = { Capacitor, Filesystem, App, MediaSession, Share, M3Widget };

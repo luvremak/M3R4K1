@@ -104,6 +104,7 @@ async function selBarClick(e) {
       return actionSheet(`<span class="label">${plural(ids.length, 'song')}</span>`, [
         { label: 'Play these', icon: ic.play, act: () => { P.playList(ids, 0); endSelect(); } },
         { label: 'Add to the end of the queue', icon: ic.queueAdd, act: () => { P.addToQueue(ids); toast('Added to the queue'); endSelect(); } },
+        { label: 'Add to an album…', icon: ic.album, act: () => addToAlbumSheet(ids, endSelect) },
         { label: 'Add to favorites', icon: ic.heart, act: async () => { for (const id of ids) { const t = byId.get(id); if (t && !t.favorite) { t.favorite = true; t.syncAt = Date.now(); await saveTrack(t).catch(() => {}); } } toast('Added to favorites'); endSelect(); } },
         { label: 'Send to…', icon: ic.send, act: () => { openFriends({ trackIds: ids }); endSelect(); } },
         { label: 'Move to Sounds', icon: ic.rain || ic.library, act: () => { setKind(ids, 'sound'); endSelect(); } },
@@ -319,3 +320,89 @@ export async function changePlaylistCover(p) {
   renderAll(); toast('Playlist cover changed');
 }
 export { albumsById, fmtBytes, fmt };
+
+// ---------------------------------------------------------------- albums made and changed on the phone
+const markAlbum = (a) => { a.editedAt = Date.now(); return saveAlbum(a).catch(() => {}); };
+const renumber = async (a) => {
+  // the album's order is the track order
+  let n = 0;
+  for (const id of a.items) {
+    const t = byId.get(id); if (!t) continue;
+    n++;
+    if (t.trackNo !== n || t.albumId !== a.id || t.album !== a.title) {
+      t.trackNo = n; t.albumId = a.id; t.album = a.title;
+      if (a.artist) t.albumArtist = a.artist;
+      t.localEdits = { ...(t.localEdits || {}), trackNo: Date.now(), albumId: Date.now(), album: Date.now(), ...(a.artist ? { albumArtist: Date.now() } : {}) };
+      await saveTrack(t).catch(() => {});
+    }
+  }
+};
+export async function putSongsInAlbum(a, ids) {
+  for (const id of ids) {
+    const t = byId.get(id); if (!t) continue;
+    // out of the album it was in before
+    const old = t.albumId && t.albumId !== a.id ? albumsById.get(t.albumId) : null;
+    if (old) { old.items = old.items.filter((x) => x !== id); await markAlbum(old); await renumber(old); }
+    if (!a.items.includes(id)) a.items.push(id);
+  }
+  await markAlbum(a);
+  await renumber(a);
+}
+export async function removeFromAlbum(a, id) {
+  a.items = a.items.filter((x) => x !== id);
+  await markAlbum(a);
+  const t = byId.get(id);
+  if (t && t.albumId === a.id) { delete t.albumId; delete t.trackNo; t.localEdits = { ...(t.localEdits || {}), albumId: Date.now(), trackNo: Date.now() }; await saveTrack(t).catch(() => {}); }
+  await renumber(a);
+}
+export async function moveAlbumSong(a, from, to) {
+  const shown = a.items.filter((id) => byId.has(id)), hidden = a.items.filter((id) => !byId.has(id));
+  const [x] = shown.splice(from, 1); shown.splice(to, 0, x);
+  a.items = [...shown, ...hidden];
+  await markAlbum(a);
+  await renumber(a);
+}
+function albumForm(title, a, onSave) {
+  const el = openLayer(`<h2 class="sheet-title">${esc(title)}</h2>
+    <label class="f-lab">Album name<input class="field-in" data-a="title" value="${esc(a.title || '')}" /></label>
+    <label class="f-lab">Artist<input class="field-in" data-a="artist" value="${esc(a.artist || '')}" /></label>
+    <div class="f-pair"><label class="f-lab">Year<input class="field-in" data-a="year" inputmode="numeric" value="${esc(a.year || '')}" /></label><label class="f-lab">Genre<input class="field-in" data-a="genre" value="${esc(a.genre || '')}" /></label></div>
+    <div class="sheet-btns"><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Save</button></div>`);
+  setTimeout(() => { const i = el.querySelector('[data-a="title"]'); if (i && !a.title) i.focus(); }, 150);
+  el.querySelector('[data-x="no"]').onclick = () => closeTop();
+  el.querySelector('[data-x="yes"]').onclick = async () => {
+    const v = (k) => el.querySelector(`[data-a="${k}"]`).value.trim();
+    if (!v('title')) return toast('Give the album a name');
+    closeTop();
+    await onSave({ title: v('title'), artist: v('artist'), year: v('year'), genre: v('genre') });
+  };
+}
+export function newAlbum(after) {
+  albumForm('New album', {}, async (f) => {
+    const a = { id: uid(), ...f, description: '', items: [], createdAt: Date.now(), source: 'phone' };
+    S.albums.push(a); albumsById.set(a.id, a);
+    await markAlbum(a);
+    toast('Album made: add songs to it');
+    if (after) after(a);
+  });
+}
+export function editAlbumSheet(a, after) {
+  albumForm('Edit album', a, async (f) => {
+    Object.assign(a, f);
+    await markAlbum(a);
+    // the songs follow the album's name and artist
+    for (const id of a.items) { const t = byId.get(id); if (t) { t.album = a.title; if (a.artist) t.albumArtist = a.artist; if (a.year && !t.year) t.year = a.year; t.localEdits = { ...(t.localEdits || {}), album: Date.now(), albumArtist: Date.now() }; await saveTrack(t).catch(() => {}); } }
+    toast('Saved');
+    if (after) after();
+  });
+}
+export function addToAlbumSheet(ids, after) {
+  const el = openLayer(`<h2 class="sheet-title">${ids.length === 1 ? 'Put it in an album' : `Put ${plural(ids.length, 'song')} in an album`}</h2><div class="act-list"><button class="act" data-new="1">${ic.plus}<span>New album…</span></button>${S.albums.slice().sort((x, y) => (x.title || '').localeCompare(y.title || '')).map((a) => `<button class="act" data-al="${a.id}">${ic.album}<span>${esc(a.title || 'Album')}${a.artist ? ` · ${esc(a.artist)}` : ''}</span></button>`).join('')}</div>`);
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-al],[data-new]'); if (!b) return;
+    closeTop();
+    const go = async (a) => { await putSongsInAlbum(a, ids); toast(`${ids.length === 1 ? 'Added' : plural(ids.length, 'song') + ' added'} to “${a.title}”`); if (after) after(); renderAll(); };
+    if (b.dataset.new) return setTimeout(() => newAlbum(go), 80);
+    const a = albumsById.get(b.dataset.al); if (a) go(a);
+  });
+}

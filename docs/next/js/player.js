@@ -3,8 +3,8 @@
 // - a song that can't play is skipped with a message, never a silent stop
 // - looping uses the browser's own loop, which keeps working when the screen is off
 // - everything is driven by the audio element's own events, not by timers (Android slows timers down)
-import { S, byId, audioBlob, audioSrc, hasAudio, saveKV, saveTrack, coverKeyOf, coverURL, coverBlob } from './store.js';
-import { NATIVE, nativeSession } from './native.js';
+import { S, byId, audioBlob, audioSrc, hasAudio, saveKV, saveTrack, coverKeyOf, coverURL, coverBlob, has } from './store.js';
+import { NATIVE, nativeSession, nativeWidget, files } from './native.js';
 import { histAdd, histPlay, shownTitle } from './listen.js';
 import { uid, shuffleArr } from './util.js';
 
@@ -260,14 +260,45 @@ const session = (() => {
     },
   };
 })();
+// ---- the home-screen widget (Android): what's playing, and its buttons
+const widget = (() => {
+  let last = '', meta = { title: '', artist: '', cover: '' }, timer = 0;
+  const push = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      const playing = !audio.paused || !!(ambId && !amb.paused);
+      const o = { ...meta, playing };
+      const k = JSON.stringify(o);
+      if (k === last) return;
+      last = k;
+      nativeWidget.update(o).catch(() => {});
+    }, 120);
+  };
+  return {
+    meta(m) { if (!nativeWidget) return; meta = { title: m.title || '', artist: m.artist || '', cover: m.cover || '' }; push(); },
+    state() { if (nativeWidget) push(); },
+  };
+})();
+if (nativeWidget) {
+  nativeWidget.addListener('action', (e) => {
+    const a = e && e.action;
+    if (a === 'play') toggle(); else if (a === 'next') next(); else if (a === 'prev') prev();
+  }).catch(() => {});
+  widget.meta({}); // a fresh start: nothing's playing yet
+}
 const blobDataURL = (b) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => res(null); r.readAsDataURL(b); });
 async function updateSession(t) {
   if (!t) return;
   const discreet = S.settings.discreet === 'all' || (S.settings.discreet === 'sounds' && t.kind === 'sound');
   const meta = { title: discreet ? (t.alias || 'M3R4K1') : t.title || 'Untitled', artist: discreet ? '' : t.artist || '', album: discreet ? '' : t.album || '' };
   session.meta(meta);
-  if (discreet) return;
   const key = coverKeyOf(t);
+  if (nativeWidget) {
+    let cover = '';
+    if (!discreet && key && has.covers.has(key)) cover = await files.path('covers', key).catch(() => '');
+    if (currentTrack() === t) widget.meta({ title: meta.title, artist: meta.artist, cover });
+  }
+  if (discreet) return;
   if (!key) return;
   // the Android notification can't read the app's own addresses: it gets the picture itself (small enough)
   let src = null;
@@ -284,7 +315,7 @@ session.action('seekbackward', () => seek(Math.max(0, audio.currentTime - 10)));
 session.action('seekforward', () => seek(audio.currentTime + 10));
 if (!NATIVE) session.action('stop', () => toggle(false));
 // the service runs while something plays (main player or the sound under your music), so the app keeps going with the screen off
-const syncSessionState = () => session.state(!audio.paused || (ambId && !amb.paused) ? 'playing' : currentTrack() ? 'paused' : 'none');
+const syncSessionState = () => { session.state(!audio.paused || (ambId && !amb.paused) ? 'playing' : currentTrack() ? 'paused' : 'none'); widget.state(); };
 audio.addEventListener('play', syncSessionState);
 audio.addEventListener('playing', syncSessionState);
 audio.addEventListener('pause', () => setTimeout(syncSessionState, 50));

@@ -8,12 +8,12 @@ import * as P from './player.js';
 import { shownTitle, syncedDevices } from './listen.js';
 import { parsePair, wifiSource, bridgeSource, fileSource, runImport, protectStorage } from './receive.js';
 import { openFriends, friendsStatus, hasOwnDevices, syncNow, enabled as friendsOn } from './friends.js';
-import { sel, selectToggle, startSelect, endSelect, drawSelBar, setLibIds, makeSortable, movePlaylistSong, songChooser, addToPlaylistSheet, mixesHTML, mixIds, recentlyAdded, recentlyPlayed, lyricsSheet, statsPage, accentChips, changeTrackCover, removeTrackCover, changeAlbumCover, unifyAlbumCovers, changePlaylistCover } from './extras.js';
+import { addToAlbumSheet, newAlbum, editAlbumSheet, moveAlbumSong, removeFromAlbum, putSongsInAlbum, sel, selectToggle, startSelect, endSelect, drawSelBar, setLibIds, makeSortable, movePlaylistSong, songChooser, addToPlaylistSheet, mixesHTML, mixIds, recentlyAdded, recentlyPlayed, lyricsSheet, statsPage, accentChips, changeTrackCover, removeTrackCover, changeAlbumCover, unifyAlbumCovers, changePlaylistCover } from './extras.js';
 import { eqSheet, eqLabel, eqSettings, openGlyphMode, setGlyphBorder } from './fx.js';
 import { storageSheet, autoShrink } from './storage.js';
 import { afterSoundsRender, soundsView, soundsClick, soundsInput, trackExtras, loopSheet, sleepSheet, loopLabel, sleepLabel, addFromPhone } from './sounds.js';
 
-export const APP_VERSION = '3.2.0';
+export const APP_VERSION = '3.3.0';
 export const view = { tab: 'home', lib: 'songs', open: null };
 let searchQ = '';
 
@@ -177,6 +177,7 @@ function libraryView() {
       <div class="home-acts"><button class="btn" data-act="music-add">${ic.plus} Add from this phone</button>${sel.on ? '' : `<button class="btn" data-act="select">${ic.check} Select</button>`}</div><div id="lib-list">${songList()}</div>`;
   } else if (view.lib === 'albums') {
     const al = S.albums.slice().sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+    html += `<div class="home-acts"><button class="btn" data-act="new-album">${ic.plus} New album</button></div>`;
     html += al.length ? `<div class="pgrid">${al.map(albumCard).join('')}</div>` : '<p class="hint pad">No albums yet.</p>';
   } else if (view.lib === 'artists') {
     const map = new Map();
@@ -213,7 +214,7 @@ setLibIds(libIds);
 // ---------------------------------------------------------------- album, playlist, artist pages
 function detail(kicker, title, sub, coverKey, ids, extra = '', ctx = 'd') {
   const ts = ids.map((id) => byId.get(id)).filter(Boolean);
-  const handle = ctx === 'pl';
+  const handle = ctx === 'pl' || ctx === 'al';
   return `<div class="layer-head"><button class="icon-btn" data-x="close" aria-label="Back">${ic.back}</button><span class="label">${esc(kicker)}</span><button class="icon-btn" data-x="menu" aria-label="More">${ic.more}</button></div>
     <div class="detail-hero">${coverBox(coverKey, 'hero')}<div><h1 class="view-title">${esc(title)}</h1><div class="view-sub">${sub}</div></div></div>
     <div class="home-acts"><button class="btn primary" data-x="play">${ic.play} Play</button><button class="btn" data-x="shuffle">${ic.shuffle} Shuffle</button>${extra}</div>
@@ -223,11 +224,17 @@ function openAlbum(id) {
   const a = albumsById.get(id); if (!a) return;
   const ids = a.items.filter((x) => byId.has(x));
   const dur = ids.reduce((n, x) => n + (byId.get(x).duration || 0), 0);
-  const el = openLayer(detail('Album', a.title || 'Album', `${esc(a.artist || '')}${a.year ? ` · ${esc(a.year)}` : ''} · ${plural(ids.length, 'song')} · ${fmtLong(dur)}`, albumCoverKey(a), ids), { type: 'full' });
+  const el = openLayer(detail('Album', a.title || 'Album', `${esc(a.artist || '')}${a.year ? ` · ${esc(a.year)}` : ''} · ${plural(ids.length, 'song')} · ${fmtLong(dur)}${ids.length > 1 ? ' · hold ⋮⋮ to move' : ''}`, albumCoverKey(a), ids, `<button class="btn" data-x="add">${ic.plus} Add songs</button>`, 'al'), { type: 'full' });
+  el.dataset.al = id;
+  makeSortable(el.querySelector('.list'), async (from, to) => { await moveAlbumSong(a, from, to); renderMain(); });
+  el.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-x="add"]')) return;
+    songChooser(`Add to ${a.title || 'the album'}`, new Set(a.items), async (add) => { await putSongsInAlbum(a, add); toast(`${plural(add.length, 'song')} added`); closeTop(); openAlbum(id); renderMain(); });
+  });
   wireDetail(el, () => a.items.filter((x) => byId.has(x)), () => actionSheet(`<b>${esc(a.title)}</b>`, [
     { label: 'Add to queue', icon: ic.queueAdd, act: () => { P.addToQueue(ids); toast('Added to the queue'); } },
     { label: 'Send to…', icon: ic.send, act: () => openFriends({ albumIds: [id] }) },
-    { label: 'Rename album', icon: ic.edit, act: async () => { const n = await promptSheet('Album name', a.title); if (n) { a.title = n; await saveAlbum(a); toast('Renamed'); closeTop(); openAlbum(id); renderMain(); } } },
+    { label: 'Edit album (name, artist, year)', icon: ic.edit, act: () => editAlbumSheet(a, () => { closeTop(); openAlbum(id); renderMain(); }) },
     { label: 'Change cover…', icon: ic.image || ic.edit, act: async () => { if (await changeAlbumCover(a)) { closeTop(); openAlbum(id); } } },
     { label: 'Use the album cover for every song', icon: ic.copy || ic.check, act: async () => { if (await confirmSheet('Same cover for every song?', 'Each song in this album gets the album cover. Their own covers are replaced.', 'Use for all')) { await unifyAlbumCovers(a); closeTop(); openAlbum(id); } } },
     '-',
@@ -447,6 +454,11 @@ function trackMenu(t, ctx, idx, container) {
   ];
   if (t.albumId && albumsById.has(t.albumId)) items.push({ label: 'Go to album', icon: ic.album, act: () => openAlbum(t.albumId) });
   if (t.artist) items.push({ label: 'Go to artist', icon: ic.user, act: () => openArtist(t.artist) });
+  items.push({ label: t.albumId && albumsById.has(t.albumId) ? 'Move to another album…' : 'Add to an album…', icon: ic.album, act: () => addToAlbumSheet([t.id]) });
+  if (ctx === 'al' && container && container.dataset.al) {
+    const a = albumsById.get(container.dataset.al);
+    if (a) items.push({ label: 'Take out of this album', icon: ic.minus, act: async () => { await removeFromAlbum(a, t.id); closeTop(); openAlbum(a.id); renderMain(); toast('Taken out of the album'); } });
+  }
   items.push({ label: 'Send to…', icon: ic.send, act: () => openFriends({ trackIds: [t.id] }) });
   items.push({ label: 'Edit details', icon: ic.edit, act: () => editTrack(t) });
   if (ctx === 'pl' && container && container.dataset.pl) {
@@ -461,20 +473,33 @@ function trackMenu(t, ctx, idx, container) {
   actionSheet(head, items);
 }
 async function editTrack(t) {
+  const fld = (k, label, attrs = '') => `<label class="f-lab">${label}<input class="field-in" data-f="${k}" value="${esc(t[k] == null ? '' : t[k])}" ${attrs} /></label>`;
+  const al = t.albumId && albumsById.get(t.albumId);
   const el = openLayer(`<h2 class="sheet-title">Edit details</h2>
-    <label class="f-lab">Title<input class="field-in" data-f="title" value="${esc(t.title || '')}" /></label>
-    <label class="f-lab">Artist<input class="field-in" data-f="artist" value="${esc(t.artist || '')}" /></label>
-    <label class="f-lab">Album<input class="field-in" data-f="album" value="${esc(t.album || '')}" /></label>
-    <label class="f-lab">Genre<input class="field-in" data-f="genre" value="${esc(t.genre || '')}" /></label>
     <div class="cover-edit">${trackCover(t, 'xs')}<button class="btn" data-x="cover">Change cover</button>${has.covers.has(t.id) ? '<button class="btn ghost" data-x="nocover">Remove</button>' : ''}</div>
+    ${fld('title', 'Title')}${fld('artist', 'Artist')}
+    <div class="f-pair">${fld('trackNo', 'Track no.', 'inputmode="numeric"')}${fld('discNo', 'Disc', 'inputmode="numeric"')}${fld('year', 'Year', 'inputmode="numeric"')}</div>
+    ${fld('album', 'Album name')}${fld('albumArtist', 'Album artist')}${fld('genre', 'Genre')}
+    <div class="f-album"><span class="hint">${al ? `In the album <b>${esc(al.title)}</b>` : 'Not in an album here'}</span><button class="btn" data-x="album">${al ? 'Change album' : 'Add to an album'}</button></div>
+    <label class="f-lab">Lyrics<textarea class="field-in lyr-in" data-f="lyrics" rows="7" placeholder="Paste the lyrics. Lines with times like [01:23.45] follow the song.">${esc(t.lyrics || '')}</textarea></label>
+    <p class="hint" style="margin:0 4px 10px">What you change here stays on this phone: getting music from the computer won't undo it.</p>
     <div class="sheet-btns"><button class="btn" data-x="no">Cancel</button><button class="btn primary" data-x="yes">Save</button></div>`);
   hydrate(el);
   el.querySelector('[data-x="cover"]').onclick = async () => { closeTop(); await changeTrackCover(t); refreshNP(); };
   const nc = el.querySelector('[data-x="nocover"]'); if (nc) nc.onclick = async () => { closeTop(); await removeTrackCover(t); refreshNP(); };
+  el.querySelector('[data-x="album"]').onclick = () => { closeTop(); addToAlbumSheet([t.id]); };
   el.querySelector('[data-x="no"]').onclick = () => closeTop();
   el.querySelector('[data-x="yes"]').onclick = async () => {
-    const v = (k) => el.querySelector(`[data-f="${k}"]`).value.trim();
-    t.title = v('title') || t.title; t.artist = v('artist'); t.album = v('album'); t.genre = v('genre');
+    const v = (k) => { const x = el.querySelector(`[data-f="${k}"]`); return x ? (k === 'lyrics' ? x.value.replace(/\s+$/, '') : x.value.trim()) : undefined; };
+    const num = (x) => { const n = parseInt(x, 10); return Number.isFinite(n) && n > 0 ? n : undefined; };
+    const next = { title: v('title') || t.title, artist: v('artist'), album: v('album'), albumArtist: v('albumArtist'), genre: v('genre'), year: v('year'), trackNo: num(v('trackNo')), discNo: num(v('discNo')), lyrics: v('lyrics') };
+    t.localEdits = t.localEdits || {};
+    for (const [k, val] of Object.entries(next)) {
+      const old = t[k] == null ? '' : String(t[k]), nv = val == null ? '' : String(val);
+      if (old === nv) continue;
+      if (val === undefined || val === '') delete t[k]; else t[k] = val;
+      t.localEdits[k] = Date.now();
+    }
     try { await saveTrack(t); toast('Saved'); } catch { /* shown by the banner */ }
     closeTop(); renderAll(); refreshNP();
   };
@@ -674,6 +699,7 @@ export function wire() {
       case 'play-all': return P.playList(music().sort(byTitle).map((t) => t.id), 0);
       case 'shuffle-all': { const ids = music().map((t) => t.id); return P.playList(ids, Math.floor(Math.random() * ids.length), { shuffle: true }); }
       case 'new-playlist': return newPlaylist();
+      case 'new-album': return newAlbum((a) => { renderMain(); openAlbum(a.id); });
       case 'q-clear-up': P.clearUpcoming(); return renderMain();
       case 'protect': { const ok = await protectStorage(); toast(ok ? 'Protected: Chrome won\'t delete your music to free space' : 'Chrome said no. Add M3R4K1 to your home screen first, then tap Protect again', 4500); return fillStorage(); }
       case 'problems': return openLayer(`<h2 class="sheet-title">What went wrong</h2><div class="act-list">${db.log.slice().reverse().map((l) => `<div class="prob"><b>${esc(l.what)}</b><span>${new Date(l.at).toLocaleTimeString()} · ${esc(l.error)}</span></div>`).join('')}</div>`);

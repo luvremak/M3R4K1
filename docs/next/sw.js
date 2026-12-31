@@ -2,7 +2,7 @@
    All files of one version are kept together and served together, so a half-updated app
    (new page + old code) can't happen. A new version is fetched in full in the background
    and used from the next start. Music is never here; it's in the app's own storage. */
-const VERSION = '3.2.0-next.1';
+const VERSION = '3.3.0-next.1';
 const CACHE = 'm3next-' + VERSION;
 const FILES = [
   './', 'index.html', 'next.css', 'manifest.webmanifest',

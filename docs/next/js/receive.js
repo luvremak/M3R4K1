@@ -148,7 +148,8 @@ function upsert(src, extra = {}, source = 'computer') {
   if (isNew) { t = { id: src.id, playCount: 0, source }; S.tracks.push(t); byId.set(t.id, t); }
   const keepMine = !isNew && (t.syncAt || 0) > (src.syncAt || 0); // a favourite changed here more recently
   const fav = t.favorite;
-  for (const k of META) if (src[k] !== undefined) t[k] = src[k];
+  const mine = t.localEdits || {}; // details changed on this phone stay as they are
+  for (const k of META) if (src[k] !== undefined && !mine[k]) t[k] = src[k];
   if (keepMine) t.favorite = fav; else { if (src.syncAt) t.syncAt = src.syncAt; syncSeen(t); }
   t.playCount = Math.max(t.playCount || 0, src.playCount || 0);
   Object.assign(t, extra);
@@ -231,7 +232,7 @@ export async function runImport(src, { onProgress = () => {}, signal = {}, sourc
     let local = albumsById.get(a.id);
     const fields = { title: a.title, artist: a.artist || '', year: a.year || '', genre: a.genre || '', description: a.description || '', items: (a.items || []).slice() };
     if (!local) { local = { id: a.id, createdAt: a.createdAt || Date.now(), source: 'computer', ...fields }; S.albums.push(local); }
-    else Object.assign(local, fields);
+    else if (!local.editedAt) Object.assign(local, fields); // an album changed on this phone stays as it is
     if ((a.coverKey || null) !== (local.coverKey || null) || (a.coverKey && !has.covers.has('al:' + a.id) && !has.oldCovers.has('al:' + a.id))) { try { await putCover('al:' + a.id, a.coverKey ? await src.alcover(a.id) : null); local.coverKey = a.coverKey || null; } catch { /* keep */ } }
     await saveAlbum(local);
   }
